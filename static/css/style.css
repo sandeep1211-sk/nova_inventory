@@ -361,6 +361,38 @@ body {
 .stat-card.accent-gray .stat-icon { background: #f2f3f5; color: #5f6772; }
 .stat-card.accent-purple .stat-icon { background: #f3f0ff; color: #6f5bd3; }
 .stat-card.accent-teal .stat-icon { background: #eaf8f8; color: #0f8f8f; }
+/* Featured Total Devices card */
+.stat-card.featured-total {
+  background: linear-gradient(135deg, #fffdf2 0%, #fff 70%);
+  border: 2px solid var(--nr-accent);
+  padding: 22px 24px;
+}
+.stat-card.featured-total .stat-label { color: #8a6d00; font-size: 13px; }
+.stat-card.featured-total .stat-value { font-size: 54px; color: #14161a; margin: 2px 0 4px; }
+.stat-card.featured-total .stat-icon {
+  width: 56px; height: 56px; font-size: 26px;
+  background: var(--nr-accent); color: #14161a;
+}
+.total-breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #f0e6b8;
+}
+.total-breakdown span {
+  font-size: 12px;
+  color: var(--nr-text-muted);
+  background: #fff;
+  border: 1px solid var(--nr-border);
+  border-radius: 999px;
+  padding: 4px 10px;
+}
+.total-breakdown b { color: #16181c; font-weight: 800; }
+@media (max-width: 575.98px) {
+  .stat-card.featured-total .stat-value { font-size: 44px; }
+}
 
 /* Buttons */
 .btn-nr-primary {

@@ -6,10 +6,10 @@ async function loadDashboard() {
     setText('statAvailable', t.available_devices || 0);
     setText('statAtEvent', t.at_event_devices || 0);
     setText('statReserved', t.reserved_devices || 0);
-    setText('statMaintenance', t.maintenance_devices || 0);
-    setText('statDamaged', t.damaged_devices || 0);
-    setText('statMissing', t.missing_devices || 0);
     setText('statEvents', t.active_events || 0);
+    setText('breakAvailable', t.available_devices || 0);
+    setText('breakAtEvent', t.at_event_devices || 0);
+    setText('breakReserved', t.reserved_devices || 0);
 
     renderRunningEvents(data.running_events || []);
     renderRecentReturns(data.recently_returned || []);
@@ -96,19 +96,16 @@ function renderCharts(totals, categories, eventAlloc) {
     const data = [
       totals.available_devices || 0,
       totals.at_event_devices || 0,
-      totals.reserved_devices || 0,
-      totals.maintenance_devices || 0,
-      totals.damaged_devices || 0,
-      totals.missing_devices || 0
+      totals.reserved_devices || 0
     ];
     if (charts.avail) charts.avail.destroy();
     charts.avail = new Chart(availCtx, {
       type: 'doughnut',
       data: {
-        labels: ['Available', 'At Event', 'Reserved', 'Maintenance', 'Damaged', 'Missing'],
+        labels: ['Available', 'At Event', 'Reserved'],
         datasets: [{
           data,
-          backgroundColor: ['#1f9d63', '#f5c400', '#5b7cfa', '#f08a24', '#dc3545', '#8a9099'],
+          backgroundColor: ['#1f9d63', '#f5c400', '#5b7cfa'],
           borderWidth: 0,
           hoverOffset: 4
         }]

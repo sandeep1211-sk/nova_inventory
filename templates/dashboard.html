@@ -6,19 +6,24 @@
 {% block content %}
 <!-- Stats -->
 <div class="row g-3 section-gap">
-  <div class="col-6 col-xl-3">
-    <div class="stat-card accent-yellow">
+  <div class="col-12 col-xl-4">
+    <div class="stat-card accent-yellow featured-total">
       <div class="stat-top">
         <div>
           <p class="stat-label">Total Devices</p>
           <h2 class="stat-value" id="statTotal">0</h2>
-          <p class="stat-note">All registered equipment</p>
+          <p class="stat-note">All registered equipment in inventory</p>
         </div>
         <div class="stat-icon"><i class="bi bi-box-seam"></i></div>
       </div>
+      <div class="total-breakdown">
+        <span><b id="breakAvailable">0</b> Available</span>
+        <span><b id="breakAtEvent">0</b> At Events</span>
+        <span><b id="breakReserved">0</b> Reserved</span>
+      </div>
     </div>
   </div>
-  <div class="col-6 col-xl-3">
+  <div class="col-6 col-xl-2">
     <div class="stat-card accent-green">
       <div class="stat-top">
         <div>
@@ -30,7 +35,7 @@
       </div>
     </div>
   </div>
-  <div class="col-6 col-xl-3">
+  <div class="col-6 col-xl-2">
     <div class="stat-card accent-blue">
       <div class="stat-top">
         <div>
@@ -42,7 +47,7 @@
       </div>
     </div>
   </div>
-  <div class="col-6 col-xl-3">
+  <div class="col-6 col-xl-2">
     <div class="stat-card accent-purple">
       <div class="stat-top">
         <div>
@@ -54,43 +59,7 @@
       </div>
     </div>
   </div>
-  <div class="col-6 col-xl-3">
-    <div class="stat-card accent-orange">
-      <div class="stat-top">
-        <div>
-          <p class="stat-label">Under Maintenance</p>
-          <h2 class="stat-value" id="statMaintenance">0</h2>
-          <p class="stat-note">Needs service</p>
-        </div>
-        <div class="stat-icon"><i class="bi bi-tools"></i></div>
-      </div>
-    </div>
-  </div>
-  <div class="col-6 col-xl-3">
-    <div class="stat-card accent-red">
-      <div class="stat-top">
-        <div>
-          <p class="stat-label">Damaged</p>
-          <h2 class="stat-value" id="statDamaged">0</h2>
-          <p class="stat-note">Reported damaged</p>
-        </div>
-        <div class="stat-icon"><i class="bi bi-exclamation-octagon"></i></div>
-      </div>
-    </div>
-  </div>
-  <div class="col-6 col-xl-3">
-    <div class="stat-card accent-gray">
-      <div class="stat-top">
-        <div>
-          <p class="stat-label">Missing</p>
-          <h2 class="stat-value" id="statMissing">0</h2>
-          <p class="stat-note">Not accounted for</p>
-        </div>
-        <div class="stat-icon"><i class="bi bi-question-circle"></i></div>
-      </div>
-    </div>
-  </div>
-  <div class="col-6 col-xl-3">
+  <div class="col-6 col-xl-2">
     <div class="stat-card accent-teal">
       <div class="stat-top">
         <div>
@@ -111,7 +80,7 @@
       <div class="panel-header">
         <div>
           <h3 class="panel-title"><i class="bi bi-pie-chart-fill"></i> Availability Overview</h3>
-          <p class="panel-subtitle">Available vs allocated vs others</p>
+          <p class="panel-subtitle">Available vs at events vs reserved</p>
         </div>
       </div>
       <div class="panel-body">
