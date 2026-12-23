@@ -440,10 +440,12 @@ function printQr() {
   if (!src) { showToast('QR image not available', 'error'); return; }
   const w = window.open('', '_blank', 'width=420,height=560');
   if (!w) { showToast('Pop-up blocked. Allow pop-ups to print.', 'warning'); return; }
+  const logoUrl = '/static/images/novarace_logo.png';
   w.document.write(`<!DOCTYPE html><html><head><title>QR - ${escapeHtml(currentQrDevice.device_id)}</title>
-    <style>body{font-family:Arial;text-align:center;padding:30px}h2{margin:0 0 4px}p{margin:4px 0;color:#555}img{margin:20px auto;display:block}code{font-size:16px;font-weight:bold}</style>
-    </head><body><h2>${escapeHtml(currentQrDevice.device_id)}</h2><p>${escapeHtml(currentQrDevice.device_name)}</p>
-    <img src="${src}" width="260" height="260"><code>${escapeHtml(currentQrDevice.qr_code)}</code>
+    <style>body{font-family:Arial;text-align:center;padding:30px}.logo{width:180px;max-width:100%;margin:0 auto 10px;display:block}h2{margin:0 0 4px}p{margin:4px 0;color:#555}.qr{margin:18px auto;display:block}code{font-size:16px;font-weight:bold}</style>
+    </head><body><img class="logo" src="${logoUrl}" alt="NovaRace">
+    <h2>${escapeHtml(currentQrDevice.device_id)}</h2><p>${escapeHtml(currentQrDevice.device_name)}</p>
+    <img class="qr" src="${src}" width="260" height="260"><code>${escapeHtml(currentQrDevice.qr_code)}</code>
     <script>window.onload=function(){setTimeout(function(){window.print()},250)}<\/script></body></html>`);
   w.document.close();
 }

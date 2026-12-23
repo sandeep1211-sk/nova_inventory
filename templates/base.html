@@ -15,11 +15,9 @@
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-brand">
         <div class="brand-mark">
-          <span class="brand-icon"><i class="bi bi-lightning-charge-fill"></i></span>
-          <div class="brand-text">
-            <span class="brand-name">NOVA<span class="brand-accent">RACE</span></span>
-            <span class="brand-sub">Equipment Manager</span>
-          </div>
+          <a href="/" class="brand-logo-link" title="NovaRace Dashboard">
+            <img class="brand-logo" src="{{ url_for('static', filename='images/novarace_logo.png') }}" alt="NovaRace">
+          </a>
         </div>
         <button class="sidebar-close d-lg-none" id="sidebarClose" aria-label="Close menu"><i class="bi bi-x-lg"></i></button>
       </div>
