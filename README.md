@@ -415,6 +415,6 @@ Railway's filesystem resets on redeploy unless you attach a Volume:
 Now your inventory, events, allocations, and movement history survive restarts/redeploys. To back up, download `inventory.db` from the Railway Volume or use the Excel export pages.
 
 ### Notes
-- `Procfile` / `railway.json` run Gunicorn (`gunicorn app:app --bind 0.0.0.0:$PORT`).
+- `main.py` is the main entry file. `Procfile` / `railway.json` run Gunicorn (`gunicorn main:app --bind 0.0.0.0:$PORT`).
 - HTTPS is provided by Railway automatically, so mobile camera scanning works (allow camera permission on first scan).
 - `mobile_scanner.html` is also served at `https://<your-app>.up.railway.app/mobile-scanner`.
