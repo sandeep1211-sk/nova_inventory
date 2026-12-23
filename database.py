@@ -3,18 +3,21 @@ import os
 from datetime import datetime
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(BASE_DIR, "instance", "inventory.db")
+# On Railway, mount a Volume at /data and set DB_PATH=/data/inventory.db for persistence.
+DATA_DIR = os.environ.get("DATA_DIR") or os.path.join(BASE_DIR, "instance")
+DB_PATH = os.environ.get("DB_PATH") or os.path.join(DATA_DIR, "inventory.db")
 
 
 def get_db():
-    conn = sqlite3.connect(DB_PATH)
+    os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
 
 
 def init_db():
-    os.makedirs(os.path.join(BASE_DIR, "instance"), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
     conn = get_db()
     cur = conn.cursor()
 

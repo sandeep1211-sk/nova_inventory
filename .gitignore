@@ -1,0 +1,13 @@
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.env
+cert.pem
+key.pem
+instance/*.db
+instance/uploads/*
+instance/exports/*
+uploads/*
+exports/*
+!.gitkeep

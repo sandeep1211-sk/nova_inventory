@@ -54,7 +54,7 @@ novarace_inventory/
 ## 2. Requirements
 
 - Windows 10/11 (instructions below use Windows CMD)
-- Python 3.10+ installed and available in PATH
+- Python 3.10+ installed and available in PATH (tested with Python 3.14)
 - Internet connection on first load (for Bootstrap/Chart.js/html5-qrcode CDN assets)
 - A webcam (desktop/laptop) or phone camera (mobile) for QR scanning
 
@@ -75,10 +75,13 @@ novarace_inventory/
    venv\Scripts\activate
    ```
 
-4. Install dependencies:
+4. Upgrade pip (recommended) and install dependencies:
    ```cmd
+   python -m pip install --upgrade pip
    pip install -r requirements.txt
    ```
+
+   > Note: This project uses `openpyxl` for Excel import/export (no `pandas` build required), so it installs cleanly on newer Python versions like 3.14.
 
 5. Run the application:
    ```cmd
@@ -281,6 +284,77 @@ Use this checklist (matches the requested scenarios):
 
 ---
 
+## 8A. Single HTML File Scanner (No .in / No HTTPS Required)
+
+A standalone single-file mobile scanner is provided at:
+
+```text
+novarace_inventory/mobile_scanner.html
+```
+
+You can:
+- Open `mobile_scanner.html` directly on a phone/PC, **or**
+- Open `http://<YOUR_PC_IP>:5000/mobile-scanner` (served by Flask)
+
+Setup:
+1. Start Flask on the PC:
+   ```cmd
+   python app.py
+   ```
+2. Put `mobile_scanner.html` on your phone (or open the `/mobile-scanner` URL on the same Wi-Fi).
+3. In the app's **Server Connection** box, enter your PC IP, e.g. `http://192.168.1.10:5000`, tap **Test**.
+4. Choose **OUTWARD / ISSUE** or **RETURN / RECEIVE**, select the event, enter/scan a QR code.
+
+It calls the Flask API directly (CORS enabled) and updates the same SQLite database.
+
+**Camera note:** Android/Chrome usually blocks camera access on plain `http://` (requires HTTPS or localhost). On plain HTTP, use the **Manual QR Number Entry** field — it still updates the real database immediately. If you later want camera scanning on Android, run the server with HTTPS: `python app.py --https`.
+
+## 8B. Auto-Start on Windows Boot / Login (No Manual Running)
+
+Two launchers are included:
+- `start_novarace.vbs` — hidden launcher (no CMD window), for Windows Startup folder
+- `start_novarace.bat` — manual hidden launcher
+
+**Install auto-start (run ONCE, no admin needed):**
+```cmd
+copy /Y "C:\Users\sande\OneDrive\Pictures\Documents\Default Project\novarace_inventory\start_novarace.vbs" "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\"
+```
+
+Now every time you log in/open your desktop, NovaRace starts silently in the background at `http://127.0.0.1:5000` (and `http://<PC-IP>:5000` for mobile).
+
+**Test immediately without restarting:**
+```cmd
+"C:\Users\sande\OneDrive\Pictures\Documents\Default Project\novarace_inventory\start_novarace.vbs"
+```
+
+**Check it is running:**
+```cmd
+netstat -ano | findstr :5000
+```
+
+**Stop the running server:**
+```cmd
+taskkill /F /IM pythonw.exe
+```
+
+**Remove auto-start:**
+```cmd
+del "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\start_novarace.vbs"
+```
+
+**Optional: allow port 5000 through Windows Firewall (run as Administrator):**
+```cmd
+netsh advfirewall firewall add rule name="NovaRace Port 5000" dir=in action=allow protocol=TCP localport=5000
+```
+
+**Alternative (Task Scheduler, run CMD as Administrator):**
+```cmd
+schtasks /Create /TN "NovaRaceInventory" /TR "\"C:\Users\sande\OneDrive\Pictures\Documents\Default Project\novarace_inventory\venv\Scripts\pythonw.exe\" \"C:\Users\sande\OneDrive\Pictures\Documents\Default Project\novarace_inventory\app.py\"" /SC ONLOGON /F
+schtasks /Run /TN "NovaRaceInventory"
+schtasks /Query /TN "NovaRaceInventory"
+schtasks /Delete /TN "NovaRaceInventory" /F
+```
+
 ## 9. Notes / Operational Tips
 
 - The app uses a real SQLite database (`instance/inventory.db`), not temporary in-memory data.
@@ -296,5 +370,51 @@ Use this checklist (matches the requested scenarios):
 - **`pip` not recognized**: reinstall Python and check "Add Python to PATH".
 - **Camera not opening on phone**: use HTTPS (`python app.py --https`) and allow camera permission.
 - **Phone cannot open app**: confirm same Wi-Fi, correct PC IP, firewall allows port 5000.
-- **Excel import fails**: verify exact column names and `.xlsx/.xls` format.
-- **Port already in use**: stop the other process using port 5000 or change the port in `app.py`.
+- **Excel import fails**: verify exact column names (`.xlsx` only).
+- **Port already in use**: stop the other process using port 5000 or set the `PORT` environment variable.
+
+---
+
+## 11. Deploy to GitHub + Railway (Public HTTPS URL for Mobile)
+
+Railway gives you a free public HTTPS URL (e.g. `https://novarace.up.railway.app`), so **Android camera QR scanning works directly** with no `.in` domain, no local Wi-Fi, and no self-signed certificate.
+
+### Step 1: Create an empty GitHub repository
+1. Go to https://github.com/new
+2. Repository name: `novarace-inventory` (choose Public or Private)
+3. **Do NOT** add a README / .gitignore / license (we already have them)
+4. Click **Create repository**, then copy the HTTPS URL (e.g. `https://github.com/<USER>/novarace-inventory.git`)
+
+### Step 2: Push this project to GitHub (CMD)
+
+```cmd
+cd /d "C:\Users\sande\OneDrive\Pictures\Documents\Default Project\novarace_inventory"
+git init
+git add .
+git commit -m "NovaRace inventory QR tracking app"
+git branch -M main
+git remote add origin https://github.com/<YOUR_USER>/novarace-inventory.git
+git push -u origin main
+```
+
+### Step 3: Deploy on Railway
+1. Go to https://railway.app → **Login with GitHub**
+2. Click **New Project** → **Deploy from GitHub repo** → select `novarace-inventory`
+3. Railway detects `Procfile` / `railway.json` and installs from `requirements.txt` automatically
+4. Wait for deploy to finish, then click **Generate Domain** under **Settings → Networking**
+5. Open `https://<your-app>.up.railway.app` on PC and mobile — works immediately
+
+### Step 4 (IMPORTANT): Persistent SQLite database on Railway
+Railway's filesystem resets on redeploy unless you attach a Volume:
+1. In your Railway project → **+ New** → **Volume** → name `data`, mount path `/data`
+2. Go to your service → **Variables** → add:
+   - `DATA_DIR` = `/data`
+   - `DB_PATH` = `/data/inventory.db`
+3. Redeploy (Railway auto-redeploys when variables change)
+
+Now your inventory, events, allocations, and movement history survive restarts/redeploys. To back up, download `inventory.db` from the Railway Volume or use the Excel export pages.
+
+### Notes
+- `Procfile` / `railway.json` run Gunicorn (`gunicorn app:app --bind 0.0.0.0:$PORT`).
+- HTTPS is provided by Railway automatically, so mobile camera scanning works (allow camera permission on first scan).
+- `mobile_scanner.html` is also served at `https://<your-app>.up.railway.app/mobile-scanner`.

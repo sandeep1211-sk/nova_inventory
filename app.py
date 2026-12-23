@@ -3,13 +3,19 @@ import sqlite3
 from datetime import datetime
 from flask import Flask, render_template, request, jsonify, send_file
 from werkzeug.utils import secure_filename
-import pandas as pd
+from openpyxl import Workbook, load_workbook
 
 from database import get_db, init_db, now_ts, rows_to_dicts, row_to_dict
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-UPLOAD_FOLDER = os.path.join(BASE_DIR, "uploads")
-EXPORT_FOLDER = os.path.join(BASE_DIR, "exports")
+# In production (Railway), set DATA_DIR=/data and DB_PATH=/data/inventory.db to use a persistent Volume.
+DATA_DIR = os.environ.get("DATA_DIR")
+UPLOAD_FOLDER = os.environ.get("UPLOAD_FOLDER") or (
+    os.path.join(DATA_DIR, "uploads") if DATA_DIR else os.path.join(BASE_DIR, "uploads")
+)
+EXPORT_FOLDER = os.environ.get("EXPORT_FOLDER") or (
+    os.path.join(DATA_DIR, "exports") if DATA_DIR else os.path.join(BASE_DIR, "exports")
+)
 
 app = Flask(__name__)
 app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
@@ -19,27 +25,36 @@ app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs(EXPORT_FOLDER, exist_ok=True)
 
+# Allow the standalone mobile_scanner.html file (opened directly or from another origin)
+# to call this Flask API over the local Wi-Fi network.
+@app.after_request
+def add_cors_headers(response):
+    response.headers["Access-Control-Allow-Origin"] = "*"
+    response.headers["Access-Control-Allow-Headers"] = "Content-Type, Accept"
+    response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
+    return response
+
+
 ALLOWED_STATUSES = {"Available", "At Event", "Reserved", "Under Maintenance", "Damaged", "Missing"}
 
 
 def parse_date(value):
-    if value is None or (isinstance(value, float) and pd.isna(value)):
+    if value is None:
         return ""
     if isinstance(value, datetime):
         return value.strftime("%Y-%m-%d")
     s = str(value).strip()
     if not s or s.lower() == "nan":
         return ""
-    for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%m/%d/%Y", "%Y/%m/%d", "%d-%m-%Y %H:%M:%S"):
+    for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%m/%d/%Y", "%Y/%m/%d", "%d-%m-%Y %H:%M:%S", "%Y-%m-%d %H:%M:%S"):
         try:
             return datetime.strptime(s, fmt).strftime("%Y-%m-%d")
         except ValueError:
             continue
+    # Try ISO-like / loose parsing
     try:
-        dt = pd.to_datetime(s, dayfirst=True, errors="coerce")
-        if pd.isna(dt):
-            return s
-        return dt.strftime("%Y-%m-%d")
+        from dateutil.parser import parse as dtparse  # optional
+        return dtparse(s, dayfirst=True).strftime("%Y-%m-%d")
     except Exception:
         return s
 
@@ -119,6 +134,12 @@ def events_page():
 @app.route("/outward-scan")
 def outward_scan_page():
     return render_template("outward_scan.html", active_page="outward")
+
+
+@app.route("/mobile-scanner")
+def mobile_scanner_page():
+    """Serve the standalone single-file mobile QR scanner HTML."""
+    return send_file(os.path.join(BASE_DIR, "mobile_scanner.html"))
 
 @app.route("/return-scan")
 def return_scan_page():
@@ -727,18 +748,51 @@ def api_movements():
 
 
 # -------------------- EXCEL IMPORT/EXPORT --------------------
+def _clean_cell(v):
+    if v is None:
+        return ""
+    if isinstance(v, datetime):
+        return v
+    s = str(v).strip()
+    if s.lower() == "nan":
+        return ""
+    return s
+
+
 def read_uploaded_excel(file_storage):
     filename = secure_filename(file_storage.filename or "")
     if not filename:
         raise ValueError("No file selected")
     ext = os.path.splitext(filename)[1].lower()
-    if ext not in (".xlsx", ".xls"):
-        raise ValueError("Only Excel files (.xlsx, .xls) are supported")
+    if ext not in (".xlsx", ".xlsm", ".xltx", ".xltm"):
+        # allow .xls only if openpyxl cannot handle? openpyxl doesn't support .xls
+        if ext == ".xls":
+            raise ValueError(".xls files are not supported. Please save as .xlsx and try again.")
+        raise ValueError("Only Excel files (.xlsx) are supported")
     path = os.path.join(app.config["UPLOAD_FOLDER"], f"{datetime.now().strftime('%Y%m%d%H%M%S')}_{filename}")
     file_storage.save(path)
-    df = pd.read_excel(path)
-    df.columns = [str(c).strip() for c in df.columns]
-    return df
+    wb = load_workbook(path, read_only=True, data_only=True)
+    ws = wb.active
+    rows = list(ws.iter_rows(values_only=True))
+    wb.close()
+    if not rows:
+        return [], []
+    headers = [str(h).strip() if h is not None else "" for h in rows[0]]
+    data_rows = []
+    for row in rows[1:]:
+        # skip completely empty rows
+        if row is None:
+            continue
+        if all((c is None or str(c).strip() == "") for c in row):
+            continue
+        item = {}
+        for i, h in enumerate(headers):
+            if not h:
+                continue
+            item[h] = _clean_cell(row[i]) if i < len(row) else ""
+        data_rows.append(item)
+    return headers, data_rows
+
 
 
 @app.route("/api/import/devices", methods=["POST"])
@@ -746,12 +800,12 @@ def import_devices():
     if "file" not in request.files:
         return jsonify({"ok": False, "error": "No file uploaded"}), 400
     try:
-        df = read_uploaded_excel(request.files["file"])
+        headers, rows = read_uploaded_excel(request.files["file"])
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 400
 
     required = ["Device ID", "Device Name", "Category", "QR Code Number", "Branch", "Status"]
-    missing = [c for c in required if c not in df.columns]
+    missing = [c for c in required if c not in headers]
     if missing:
         return jsonify({"ok": False, "error": f"Missing columns: {', '.join(missing)}. Expected: {', '.join(required)}"}), 400
 
@@ -759,8 +813,7 @@ def import_devices():
     success = 0
     failed = 0
     errors = []
-    for idx, row in df.iterrows():
-        row_num = idx + 2
+    for idx, row in enumerate(rows, start=2):
         device_id = str(row.get("Device ID", "")).strip()
         device_name = str(row.get("Device Name", "")).strip()
         category = str(row.get("Category", "")).strip()
@@ -768,19 +821,13 @@ def import_devices():
         branch_name = str(row.get("Branch", "")).strip()
         status = normalize_status(row.get("Status", "Available"))
 
-        if device_id.lower() == "nan": device_id = ""
-        if device_name.lower() == "nan": device_name = ""
-        if category.lower() == "nan": category = ""
-        if qr_code.lower() == "nan": qr_code = ""
-        if branch_name.lower() == "nan": branch_name = ""
-
         if not device_id or not device_name or not qr_code:
             failed += 1
-            errors.append(f"Row {row_num}: Device ID, Device Name and QR Code Number are required")
+            errors.append(f"Row {idx}: Device ID, Device Name and QR Code Number are required")
             continue
         if status not in ALLOWED_STATUSES:
             failed += 1
-            errors.append(f"Row {row_num}: Invalid status '{status}'")
+            errors.append(f"Row {idx}: Invalid status '{status}'")
             continue
         try:
             branch_id = get_or_create_branch(conn, branch_name or "Main Office")
@@ -796,7 +843,7 @@ def import_devices():
             em = str(e).lower()
             if "qr_code" in em: msg = "Duplicate QR Code"
             if "device_id" in em: msg = "Duplicate Device ID"
-            errors.append(f"Row {row_num} ({device_id}): {msg}")
+            errors.append(f"Row {idx} ({device_id}): {msg}")
     conn.close()
     return jsonify({"ok": True, "success": success, "failed": failed, "errors": errors[:50]})
 
@@ -806,12 +853,12 @@ def import_events():
     if "file" not in request.files:
         return jsonify({"ok": False, "error": "No file uploaded"}), 400
     try:
-        df = read_uploaded_excel(request.files["file"])
+        headers, rows = read_uploaded_excel(request.files["file"])
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 400
 
     required = ["Event ID", "Event Name", "Event Date", "Location", "Status"]
-    missing = [c for c in required if c not in df.columns]
+    missing = [c for c in required if c not in headers]
     if missing:
         return jsonify({"ok": False, "error": f"Missing columns: {', '.join(missing)}. Expected: {', '.join(required)}"}), 400
 
@@ -819,19 +866,15 @@ def import_events():
     success = 0
     failed = 0
     errors = []
-    for idx, row in df.iterrows():
-        row_num = idx + 2
+    for idx, row in enumerate(rows, start=2):
         event_id = str(row.get("Event ID", "")).strip()
         event_name = str(row.get("Event Name", "")).strip()
         event_date = parse_date(row.get("Event Date"))
         location = str(row.get("Location", "")).strip()
         status = str(row.get("Status", "Upcoming")).strip() or "Upcoming"
-        if event_id.lower() == "nan": event_id = ""
-        if event_name.lower() == "nan": event_name = ""
-        if location.lower() == "nan": location = ""
         if not event_id or not event_name:
             failed += 1
-            errors.append(f"Row {row_num}: Event ID and Event Name are required")
+            errors.append(f"Row {idx}: Event ID and Event Name are required")
             continue
         try:
             conn.execute("""INSERT INTO events (event_id, event_name, event_date, location, status, created_at)
@@ -842,15 +885,28 @@ def import_events():
         except sqlite3.IntegrityError:
             conn.rollback()
             failed += 1
-            errors.append(f"Row {row_num} ({event_id}): Duplicate Event ID")
+            errors.append(f"Row {idx} ({event_id}): Duplicate Event ID")
     conn.close()
     return jsonify({"ok": True, "success": success, "failed": failed, "errors": errors[:50]})
 
 
-def export_excel(df, filename):
+def export_excel(headers, rows, filename):
     path = os.path.join(app.config["EXPORT_FOLDER"], filename)
-    df.to_excel(path, index=False)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Report"
+    ws.append(headers)
+    for row in rows:
+        ws.append([row.get(h, "") for h in headers])
+    wb.save(path)
     return send_file(path, as_attachment=True, download_name=filename)
+
+
+def query_rows(conn, sql, params=()):
+    cur = conn.execute(sql, params)
+    cols = [d[0] for d in cur.description]
+    rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+    return cols, rows
 
 
 @app.route("/api/export/devices")
@@ -865,16 +921,16 @@ def export_devices():
     if status:
         sql += " WHERE d.status=?"; params.append(status)
     sql += " ORDER BY d.device_id"
-    df = pd.read_sql_query(sql, conn, params=params)
+    headers, rows = query_rows(conn, sql, params)
     conn.close()
     name = f"devices_{status.lower().replace(' ','_')+'_' if status else ''}{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
-    return export_excel(df, name)
+    return export_excel(headers, rows, name)
 
 
 @app.route("/api/export/events-allocations")
 def export_events_allocations():
     conn = get_db()
-    df = pd.read_sql_query("""
+    headers, rows = query_rows(conn, """
         SELECT e.event_id AS 'Event ID', e.event_name AS 'Event Name', e.event_date AS 'Event Date',
                e.location AS 'Location', e.status AS 'Event Status',
                d.device_id AS 'Device ID', d.device_name AS 'Device Name', d.qr_code AS 'QR Code',
@@ -883,15 +939,15 @@ def export_events_allocations():
         LEFT JOIN allocations a ON a.event_id=e.id
         LEFT JOIN devices d ON d.id=a.device_id
         ORDER BY e.event_date DESC, e.event_name, a.issue_date DESC
-    """, conn)
+    """)
     conn.close()
-    return export_excel(df, f"event_allocations_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx")
+    return export_excel(headers, rows, f"event_allocations_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx")
 
 
 @app.route("/api/export/pending-returns")
 def export_pending_returns():
     conn = get_db()
-    df = pd.read_sql_query("""
+    headers, rows = query_rows(conn, """
         SELECT e.event_id AS 'Event ID', e.event_name AS 'Event Name', e.event_date AS 'Event Date',
                d.device_id AS 'Device ID', d.device_name AS 'Device Name', d.qr_code AS 'QR Code',
                d.category AS 'Category', b.branch_name AS 'Issued Branch', a.issue_date AS 'Issue Date'
@@ -901,15 +957,15 @@ def export_pending_returns():
         LEFT JOIN branches b ON b.id=a.issued_branch
         WHERE a.allocation_status='Issued'
         ORDER BY e.event_name, a.issue_date
-    """, conn)
+    """)
     conn.close()
-    return export_excel(df, f"pending_returns_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx")
+    return export_excel(headers, rows, f"pending_returns_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx")
 
 
 @app.route("/api/export/movements")
 def export_movements():
     conn = get_db()
-    df = pd.read_sql_query("""
+    headers, rows = query_rows(conn, """
         SELECT mh.id AS 'Transaction ID', d.device_id AS 'Device ID', d.device_name AS 'Device Name',
                d.qr_code AS 'QR Code', e.event_id AS 'Event ID', e.event_name AS 'Event Name',
                mh.transaction_type AS 'Transaction Type', mh.previous_status AS 'Previous Status',
@@ -920,30 +976,30 @@ def export_movements():
         LEFT JOIN events e ON e.id=mh.event_id
         LEFT JOIN branches b ON b.id=mh.branch_id
         ORDER BY mh.id DESC
-    """, conn)
+    """)
     conn.close()
-    return export_excel(df, f"movement_history_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx")
+    return export_excel(headers, rows, f"movement_history_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx")
 
 
 @app.route("/api/export/branch-inventory")
 def export_branch_inventory():
     conn = get_db()
-    df = pd.read_sql_query("""
+    headers, rows = query_rows(conn, """
         SELECT b.branch_name AS 'Branch', b.location AS 'Location',
                d.device_id AS 'Device ID', d.device_name AS 'Device Name', d.category AS 'Category',
                d.qr_code AS 'QR Code', d.status AS 'Status'
         FROM branches b
         LEFT JOIN devices d ON d.branch_id=b.id
         ORDER BY b.branch_name, d.device_name
-    """, conn)
+    """)
     conn.close()
-    return export_excel(df, f"branch_inventory_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx")
+    return export_excel(headers, rows, f"branch_inventory_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx")
 
 
 @app.route("/api/export/event-report/<int:event_db_id>")
 def export_event_report(event_db_id):
     conn = get_db()
-    df = pd.read_sql_query("""
+    headers, rows = query_rows(conn, """
         SELECT e.event_id AS 'Event ID', e.event_name AS 'Event Name', d.device_id AS 'Device ID',
                d.device_name AS 'Device Name', d.qr_code AS 'QR Code',
                a.allocation_status AS 'Allocation Status', a.issue_date AS 'Issue Date', a.return_date AS 'Return Date',
@@ -955,28 +1011,30 @@ def export_event_report(event_db_id):
         LEFT JOIN branches b2 ON b2.id=a.received_branch
         WHERE a.event_id=?
         ORDER BY a.allocation_status, a.issue_date
-    """, conn, params=(event_db_id,))
+    """, (event_db_id,))
     conn.close()
-    return export_excel(df, f"event_report_{event_db_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx")
+    return export_excel(headers, rows, f"event_report_{event_db_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx")
 
 
 @app.route("/api/template/devices")
 def template_devices():
-    df = pd.DataFrame([
+    headers = ["Device ID", "Device Name", "Category", "QR Code Number", "Branch", "Status"]
+    rows = [
         {"Device ID": "DEV001", "Device Name": "Ubidium", "Category": "Timing Device", "QR Code Number": "QR001", "Branch": "Area A", "Status": "Available"},
         {"Device ID": "DEV002", "Device Name": "Decoder", "Category": "Timing Device", "QR Code Number": "QR002", "Branch": "Area A", "Status": "Available"},
         {"Device ID": "DEV003", "Device Name": "Track Box", "Category": "Timing Device", "QR Code Number": "QR003", "Branch": "Area A", "Status": "Available"},
-    ])
-    return export_excel(df, "device_import_template.xlsx")
+    ]
+    return export_excel(headers, rows, "device_import_template.xlsx")
 
 
 @app.route("/api/template/events")
 def template_events():
-    df = pd.DataFrame([
+    headers = ["Event ID", "Event Name", "Event Date", "Location", "Status"]
+    rows = [
         {"Event ID": "EVT001", "Event Name": "E-City Run 2027", "Event Date": "15-01-2027", "Location": "Bengaluru", "Status": "Upcoming"},
         {"Event ID": "EVT002", "Event Name": "Marathon Event", "Event Date": "20-02-2027", "Location": "Chennai", "Status": "Upcoming"},
-    ])
-    return export_excel(df, "event_import_template.xlsx")
+    ]
+    return export_excel(headers, rows, "event_import_template.xlsx")
 
 
 # -------------------- INIT & RUN --------------------
@@ -1002,5 +1060,7 @@ if __name__ == "__main__":
         print("Starting with HTTPS (adhoc self-signed certificate)")
     else:
         print("Starting in HTTP mode. For mobile camera scanning, use HTTPS (see README).")
-    print("Local URL: http://127.0.0.1:5000" + (" (or https)" if ssl_ctx else ""))
-    app.run(host="0.0.0.0", port=5000, debug=True, ssl_context=ssl_ctx)
+    port = int(os.environ.get("PORT", "5000"))
+    debug = os.environ.get("FLASK_DEBUG", "0") == "1"
+    print(f"Local URL: http://127.0.0.1:{port}" + (" (or https)" if ssl_ctx else ""))
+    app.run(host="0.0.0.0", port=port, debug=debug, ssl_context=ssl_ctx)
