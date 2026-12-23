@@ -3,14 +3,16 @@
  * Requires the html5-qrcode library to be loaded on the page.
  */
 window.NovaScanner = class NovaScanner {
-  constructor({ elementId, onScan, onError, fps = 10, qrbox = 250 }) {
+  constructor({ elementId, onScan, onError, onAutoStop, fps = 10, qrbox = 250 }) {
     this.elementId = elementId;
     this.onScan = onScan;
     this.onError = onError;
+    this.onAutoStop = onAutoStop;
     this.fps = fps;
     this.qrbox = qrbox;
     this.scanner = null;
     this.running = false;
+    this.stopping = false;
     this.lastScanText = '';
     this.lastScanAt = 0;
     this.cooldownMs = 1800; // prevent rapid duplicate reads of same QR
@@ -18,21 +20,19 @@ window.NovaScanner = class NovaScanner {
 
   async start() {
     if (this.running) return;
+    this.stopping = false;
     if (typeof Html5Qrcode === 'undefined') {
       throw new Error('QR scanner library (html5-qrcode) not loaded. Check internet connection or CDN.');
     }
     this.scanner = new Html5Qrcode(this.elementId);
     const config = { fps: this.fps, qrbox: { width: this.qrbox, height: this.qrbox }, rememberLastUsedCamera: true };
-    const onSuccess = (decodedText) => {
+    const onSuccess = async (decodedText) => {
       const text = (decodedText || '').trim();
-      if (!text) return;
-      const now = Date.now();
-      // debounce same code rapid-fire reads
-      if (text === this.lastScanText && (now - this.lastScanAt) < this.cooldownMs) {
-        return;
-      }
-      this.lastScanText = text;
-      this.lastScanAt = now;
+      if (!text || this.stopping || !this.running) return;
+      // Close the camera immediately once a QR code is read
+      this.stopping = true;
+      await this.stop();
+      if (this.onAutoStop) this.onAutoStop();
       if (this.onScan) this.onScan(text);
     };
     const onFailure = (err) => {
@@ -72,6 +72,7 @@ window.NovaScanner = class NovaScanner {
       // ignore stop errors
     }
     this.running = false;
+    this.scanner = null;
   }
 
   isRunning() {

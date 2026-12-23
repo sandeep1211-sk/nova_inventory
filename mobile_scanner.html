@@ -484,7 +484,7 @@ async function startScanner(){
       scanner = new Html5Qrcode('qr-reader');
     }
     const config = {fps:10, qrbox:{width:220,height:220}, rememberLastUsedCamera:true};
-    const onOk = txt => handleQr(txt);
+    const onOk = async txt => { await stopScanner(); await handleQr(txt); };
     const onFail = () => {};
     try{
       await scanner.start({facingMode:'environment'}, config, onOk, onFail);
@@ -504,9 +504,9 @@ async function startScanner(){
 }
 async function stopScanner(){
   try{ if(scanner){ await scanner.stop(); await scanner.clear(); } }catch(e){}
+  scanner = null;
   $('startBtn').disabled=false; $('stopBtn').disabled=true;
   $('placeholder').style.display='block';
-  setStatus('Camera stopped.', 'info');
 }
 
 /* ============ Startup ============ */

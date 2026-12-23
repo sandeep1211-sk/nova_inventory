@@ -382,7 +382,12 @@ async function startScanner() {
   try {
     document.getElementById('scannerPlaceholder').style.display = 'none';
     if (!scanner) {
-      scanner = new NovaScanner({ elementId: 'qr-reader-return', onScan: (text) => handleQrScan(text), onError: () => {} });
+      scanner = new NovaScanner({
+        elementId: 'qr-reader-return',
+        onScan: (text) => handleQrScan(text),
+        onError: () => {},
+        onAutoStop: () => resetScannerUi()
+      });
     }
     await scanner.start();
     document.getElementById('startScanBtn').disabled = true;
@@ -396,11 +401,15 @@ async function startScanner() {
   }
 }
 
-async function stopScanner() {
-  if (scanner) await scanner.stop();
+function resetScannerUi() {
   document.getElementById('startScanBtn').disabled = false;
   document.getElementById('stopScanBtn').disabled = true;
   document.getElementById('scannerPlaceholder').style.display = 'block';
+}
+
+async function stopScanner() {
+  if (scanner) await scanner.stop();
+  resetScannerUi();
   showScanStatus('Scanner stopped.', 'info');
 }
 

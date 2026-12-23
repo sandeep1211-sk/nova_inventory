@@ -296,7 +296,8 @@ async function startScanner() {
       scanner = new NovaScanner({
         elementId: 'qr-reader',
         onScan: (text) => handleQrScan(text),
-        onError: () => {}
+        onError: () => {},
+        onAutoStop: () => resetScannerUi()
       });
     }
     await scanner.start();
@@ -312,11 +313,15 @@ async function startScanner() {
   }
 }
 
-async function stopScanner() {
-  if (scanner) await scanner.stop();
+function resetScannerUi() {
   document.getElementById('startScanBtn').disabled = false;
   document.getElementById('stopScanBtn').disabled = true;
   document.getElementById('scannerPlaceholder').style.display = 'block';
+}
+
+async function stopScanner() {
+  if (scanner) await scanner.stop();
+  resetScannerUi();
   showScanStatus('Scanner stopped.', 'info');
 }
 
