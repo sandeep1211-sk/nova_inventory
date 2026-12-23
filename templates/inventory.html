@@ -1,0 +1,334 @@
+{% extends "base.html" %}
+{% block title %}Equipment Inventory - NovaRace{% endblock %}
+{% block page_title %}Equipment Inventory{% endblock %}
+{% block page_subtitle %}Manage devices, import from Excel, and track availability{% endblock %}
+
+{% block content %}
+<div class="panel section-gap">
+  <div class="panel-header">
+    <div>
+      <h3 class="panel-title"><i class="bi bi-box-seam-fill"></i> Device Master</h3>
+      <p class="panel-subtitle">Each device has a unique Device ID and QR Code number</p>
+    </div>
+    <div class="page-actions">
+      <a class="btn btn-nr-outline btn-sm-nr" href="/api/template/devices"><i class="bi bi-download me-1"></i>Sample Template</a>
+      <button class="btn btn-nr-outline btn-sm-nr" onclick="exportInventory()"><i class="bi bi-file-earmark-excel me-1"></i>Export Excel</button>
+      <button class="btn btn-nr-primary btn-sm-nr" onclick="openDeviceModal()"><i class="bi bi-plus-lg me-1"></i>Add Device</button>
+    </div>
+  </div>
+  <div class="panel-body">
+    <!-- Import -->
+    <div class="row g-3 align-items-end mb-4">
+      <div class="col-md-7 col-lg-6">
+        <label class="form-label">Import Devices from Excel (.xlsx)</label>
+        <div class="d-flex gap-2 flex-wrap">
+          <input type="file" class="form-control" id="importFile" accept=".xlsx,.xls">
+          <button class="btn btn-nr-dark" id="importBtn" onclick="importDevices()"><i class="bi bi-upload me-1"></i>Import</button>
+        </div>
+        <div class="form-text">Required columns: Device ID, Device Name, Category, QR Code Number, Branch, Status</div>
+      </div>
+      <div class="col-md-5 col-lg-6">
+        <div class="import-result" id="importResult"></div>
+      </div>
+    </div>
+
+    <!-- Filters -->
+    <div class="filters-bar mb-3">
+      <div class="filter-group search">
+        <label class="form-label">Search</label>
+        <input type="text" class="form-control" id="searchInput" placeholder="Search by Device ID, Name, QR Code, Category...">
+      </div>
+      <div class="filter-group">
+        <label class="form-label">Status</label>
+        <select class="form-select" id="statusFilter">
+          <option value="">All Statuses</option>
+          <option>Available</option>
+          <option>At Event</option>
+          <option>Reserved</option>
+          <option>Under Maintenance</option>
+          <option>Damaged</option>
+          <option>Missing</option>
+        </select>
+      </div>
+      <div class="filter-group">
+        <label class="form-label">Category</label>
+        <select class="form-select" id="categoryFilter">
+          <option value="">All Categories</option>
+        </select>
+      </div>
+      <div class="filter-group">
+        <label class="form-label">Branch</label>
+        <select class="form-select" id="branchFilter">
+          <option value="">All Branches</option>
+        </select>
+      </div>
+      <div class="filter-group" style="flex:0 0 auto; min-width:auto;">
+        <label class="form-label d-block">&nbsp;</label>
+        <button class="btn btn-nr-outline" onclick="resetFilters()">Reset</button>
+      </div>
+    </div>
+
+    <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+      <div class="muted" id="deviceCount">0 devices</div>
+    </div>
+
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Device ID</th>
+            <th>Device Name</th>
+            <th>Category</th>
+            <th>QR Code</th>
+            <th>Branch</th>
+            <th>Status</th>
+            <th>Assigned Event</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="devicesBody">
+          <tr class="empty-row"><td colspan="8">Loading devices...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Device Modal -->
+<div class="modal fade" id="deviceModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="deviceModalTitle">Add Device</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="deviceDbId">
+        <div class="row g-3">
+          <div class="col-md-6">
+            <label class="form-label">Device ID <span class="text-danger">*</span></label>
+            <input type="text" class="form-control" id="deviceId" placeholder="e.g. DEV001">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label">Device Name <span class="text-danger">*</span></label>
+            <input type="text" class="form-control" id="deviceName" placeholder="e.g. Ubidium">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label">Category</label>
+            <input type="text" class="form-control" id="deviceCategory" placeholder="e.g. Timing Device">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label">QR Code Number <span class="text-danger">*</span></label>
+            <input type="text" class="form-control" id="deviceQr" placeholder="e.g. QR001">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label">Branch</label>
+            <select class="form-select" id="deviceBranch"></select>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label">Status</label>
+            <select class="form-select" id="deviceStatus">
+              <option>Available</option>
+              <option>Reserved</option>
+              <option>Under Maintenance</option>
+              <option>Damaged</option>
+              <option>Missing</option>
+              <option>At Event</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-text mt-3">Note: A device currently allocated to an event cannot be manually changed away from "At Event" until it is returned.</div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-nr-outline" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-nr-primary" id="saveDeviceBtn" onclick="saveDevice()">Save Device</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let allDevices = [];
+let branches = [];
+
+async function loadBranches() {
+  branches = await apiFetch('/api/branches');
+  const filter = document.getElementById('branchFilter');
+  const modalSel = document.getElementById('deviceBranch');
+  filter.innerHTML = '<option value="">All Branches</option>' + branches.map(b => `<option value="${b.id}">${escapeHtml(b.branch_name)}</option>`).join('');
+  modalSel.innerHTML = branches.map(b => `<option value="${b.id}">${escapeHtml(b.branch_name)}</option>`).join('');
+}
+
+async function loadMeta() {
+  const meta = await apiFetch('/api/devices/meta');
+  const sel = document.getElementById('categoryFilter');
+  const current = sel.value;
+  sel.innerHTML = '<option value="">All Categories</option>' + (meta.categories || []).map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+  sel.value = current;
+}
+
+async function loadDevices() {
+  const q = document.getElementById('searchInput').value.trim();
+  const status = document.getElementById('statusFilter').value;
+  const category = document.getElementById('categoryFilter').value;
+  const branch_id = document.getElementById('branchFilter').value;
+  const params = new URLSearchParams();
+  if (q) params.set('q', q);
+  if (status) params.set('status', status);
+  if (category) params.set('category', category);
+  if (branch_id) params.set('branch_id', branch_id);
+  const rows = await apiFetch('/api/devices?' + params.toString());
+  allDevices = rows;
+  renderDevices(rows);
+}
+
+function renderDevices(rows) {
+  const tbody = document.getElementById('devicesBody');
+  document.getElementById('deviceCount').textContent = `${rows.length} device${rows.length === 1 ? '' : 's'}`;
+  if (!rows.length) {
+    tbody.innerHTML = '<tr class="empty-row"><td colspan="8">No devices found. Add a device or import from Excel.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map(d => `
+    <tr>
+      <td class="fw-700">${escapeHtml(d.device_id)}</td>
+      <td>${escapeHtml(d.device_name)}</td>
+      <td>${escapeHtml(d.category || '-')}</td>
+      <td><code class="inline">${escapeHtml(d.qr_code)}</code></td>
+      <td>${escapeHtml(d.branch_name || '-')}</td>
+      <td>${statusBadge(d.status)}</td>
+      <td>${d.assigned_event ? `<span class="text-accent fw-700">${escapeHtml(d.assigned_event)}</span>` : '<span class="muted">-</span>'}</td>
+      <td>
+        <div class="table-actions">
+          <button class="btn-table" onclick="editDevice(${d.id})" title="Edit"><i class="bi bi-pencil"></i></button>
+          <button class="btn-table danger" onclick="deleteDevice(${d.id}, '${escapeHtml(d.device_id)}')" title="Delete"><i class="bi bi-trash"></i></button>
+        </div>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function openDeviceModal(device) {
+  document.getElementById('deviceModalTitle').textContent = device ? 'Edit Device' : 'Add Device';
+  document.getElementById('deviceDbId').value = device ? device.id : '';
+  document.getElementById('deviceId').value = device ? device.device_id : '';
+  document.getElementById('deviceName').value = device ? device.device_name : '';
+  document.getElementById('deviceCategory').value = device ? (device.category || '') : '';
+  document.getElementById('deviceQr').value = device ? device.qr_code : '';
+  document.getElementById('deviceBranch').value = device ? (device.branch_id || '') : (branches[0]?.id || '');
+  document.getElementById('deviceStatus').value = device ? device.status : 'Available';
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('deviceModal')).show();
+}
+
+function editDevice(id) {
+  const d = allDevices.find(x => x.id === id);
+  if (d) openDeviceModal(d);
+}
+
+async function saveDevice() {
+  const id = document.getElementById('deviceDbId').value;
+  const payload = {
+    device_id: document.getElementById('deviceId').value.trim(),
+    device_name: document.getElementById('deviceName').value.trim(),
+    category: document.getElementById('deviceCategory').value.trim(),
+    qr_code: document.getElementById('deviceQr').value.trim(),
+    branch_id: document.getElementById('deviceBranch').value || null,
+    status: document.getElementById('deviceStatus').value
+  };
+  const btn = document.getElementById('saveDeviceBtn');
+  try {
+    setLoading(btn, true, 'Saving...');
+    if (id) {
+      await apiFetch('/api/devices/' + id, { method: 'PUT', body: payload });
+      showToast('Device updated successfully');
+    } else {
+      await apiFetch('/api/devices', { method: 'POST', body: payload });
+      showToast('Device added successfully');
+    }
+    bootstrap.Modal.getInstance(document.getElementById('deviceModal')).hide();
+    await loadMeta();
+    await loadDevices();
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    setLoading(btn, false);
+  }
+}
+
+async function deleteDevice(id, deviceId) {
+  if (!confirm(`Delete device ${deviceId}? This is only allowed if the device has no movement history.`)) return;
+  try {
+    await apiFetch('/api/devices/' + id, { method: 'DELETE' });
+    showToast('Device deleted');
+    await loadMeta();
+    await loadDevices();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function importDevices() {
+  const fileInput = document.getElementById('importFile');
+  const result = document.getElementById('importResult');
+  if (!fileInput.files.length) { showToast('Please select an Excel file', 'warning'); return; }
+  const btn = document.getElementById('importBtn');
+  const fd = new FormData();
+  fd.append('file', fileInput.files[0]);
+  try {
+    setLoading(btn, true, 'Importing...');
+    const res = await fetch('/api/import/devices', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Import failed');
+    result.className = 'import-result show';
+    const errHtml = (data.errors && data.errors.length) ? `<div class="mt-2 small"><strong>Errors:</strong><ul class="mb-0 mt-1">${data.errors.map(e => `<li>${escapeHtml(e)}</li>`).join('')}</ul></div>` : '';
+    result.innerHTML = `
+      <div class="alert ${data.failed ? 'alert-warning' : 'alert-success'} mb-0">
+        <div class="fw-700 mb-1">Import complete</div>
+        <div>Successful: <strong>${data.success}</strong> &nbsp;|&nbsp; Failed: <strong>${data.failed}</strong></div>
+        ${errHtml}
+      </div>`;
+    showToast(`Import finished: ${data.success} successful, ${data.failed} failed`, data.failed ? 'warning' : 'success');
+    fileInput.value = '';
+    await loadBranches();
+    await loadMeta();
+    await loadDevices();
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    setLoading(btn, false);
+  }
+}
+
+function exportInventory() {
+  const status = document.getElementById('statusFilter').value;
+  const url = '/api/export/devices' + (status ? '?status=' + encodeURIComponent(status) : '');
+  window.location.href = url;
+}
+
+function resetFilters() {
+  document.getElementById('searchInput').value = '';
+  document.getElementById('statusFilter').value = '';
+  document.getElementById('categoryFilter').value = '';
+  document.getElementById('branchFilter').value = '';
+  loadDevices();
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
+  try {
+    await loadBranches();
+    await loadMeta();
+    await loadDevices();
+  } catch (e) {
+    console.error(e);
+    showToast('Failed to load inventory: ' + e.message, 'error');
+  }
+
+  document.getElementById('searchInput').addEventListener('input', debounce(loadDevices, 300));
+  document.getElementById('statusFilter').addEventListener('change', loadDevices);
+  document.getElementById('categoryFilter').addEventListener('change', loadDevices);
+  document.getElementById('branchFilter').addEventListener('change', loadDevices);
+});
+</script>
+{% endblock %}

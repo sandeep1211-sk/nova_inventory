@@ -1,0 +1,130 @@
+import sqlite3
+import os
+from datetime import datetime
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.path.join(BASE_DIR, "instance", "inventory.db")
+
+
+def get_db():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON;")
+    return conn
+
+
+def init_db():
+    os.makedirs(os.path.join(BASE_DIR, "instance"), exist_ok=True)
+    conn = get_db()
+    cur = conn.cursor()
+
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS branches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            branch_name TEXT NOT NULL UNIQUE,
+            location TEXT DEFAULT '',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS devices (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            device_id TEXT NOT NULL UNIQUE,
+            device_name TEXT NOT NULL,
+            category TEXT DEFAULT '',
+            qr_code TEXT NOT NULL UNIQUE,
+            branch_id INTEGER,
+            status TEXT NOT NULL DEFAULT 'Available',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (branch_id) REFERENCES branches(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id TEXT NOT NULL UNIQUE,
+            event_name TEXT NOT NULL,
+            event_date TEXT,
+            location TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'Upcoming',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS allocations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            device_id INTEGER NOT NULL,
+            event_id INTEGER NOT NULL,
+            issue_date TEXT,
+            return_date TEXT,
+            allocation_status TEXT NOT NULL DEFAULT 'Issued',
+            issued_branch INTEGER,
+            received_branch INTEGER,
+            issued_by TEXT DEFAULT '',
+            received_by TEXT DEFAULT '',
+            notes TEXT DEFAULT '',
+            FOREIGN KEY (device_id) REFERENCES devices(id),
+            FOREIGN KEY (event_id) REFERENCES events(id),
+            FOREIGN KEY (issued_branch) REFERENCES branches(id),
+            FOREIGN KEY (received_branch) REFERENCES branches(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS movement_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            device_id INTEGER NOT NULL,
+            event_id INTEGER,
+            transaction_type TEXT NOT NULL,
+            previous_status TEXT,
+            new_status TEXT,
+            branch_id INTEGER,
+            operator_name TEXT DEFAULT 'System',
+            transaction_timestamp TEXT DEFAULT CURRENT_TIMESTAMP,
+            remarks TEXT DEFAULT '',
+            FOREIGN KEY (device_id) REFERENCES devices(id),
+            FOREIGN KEY (event_id) REFERENCES events(id),
+            FOREIGN KEY (branch_id) REFERENCES branches(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'operator',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_devices_qr ON devices(qr_code);
+        CREATE INDEX IF NOT EXISTS idx_devices_status ON devices(status);
+        CREATE INDEX IF NOT EXISTS idx_allocations_device ON allocations(device_id);
+        CREATE INDEX IF NOT EXISTS idx_allocations_event ON allocations(event_id);
+        CREATE INDEX IF NOT EXISTS idx_allocations_status ON allocations(allocation_status);
+        CREATE INDEX IF NOT EXISTS idx_movement_device ON movement_history(device_id);
+        """
+    )
+
+    # Seed default branch if none
+    cur.execute("SELECT COUNT(*) AS c FROM branches")
+    if cur.fetchone()["c"] == 0:
+        cur.executemany(
+            "INSERT INTO branches (branch_name, location) VALUES (?, ?)",
+            [
+                ("Main Office", "Head Office"),
+                ("Area A", "Warehouse A"),
+            ],
+        )
+
+    conn.commit()
+    conn.close()
+
+
+def now_ts():
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def row_to_dict(row):
+    if row is None:
+        return None
+    return dict(row)
+
+
+def rows_to_dicts(rows):
+    return [dict(r) for r in rows]

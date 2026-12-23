@@ -1,0 +1,340 @@
+{% extends "base.html" %}
+{% block title %}Outward Scan - NovaRace{% endblock %}
+{% block page_title %}Outward Scan / Issue Equipment{% endblock %}
+{% block page_subtitle %}Scan device QR codes to allocate equipment to an event{% endblock %}
+
+{% block head %}
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+{% endblock %}
+
+{% block content %}
+<div class="row g-3 section-gap">
+  <div class="col-lg-5">
+    <div class="panel h-100">
+      <div class="panel-header">
+        <div>
+          <h3 class="panel-title"><i class="bi bi-qr-code-scan"></i> Scan Device</h3>
+          <p class="panel-subtitle">Select an event, then scan device QR codes</p>
+        </div>
+      </div>
+      <div class="panel-body">
+        <div class="mb-3">
+          <label class="form-label">Select Event <span class="text-danger">*</span></label>
+          <select class="form-select" id="eventSelect">
+            <option value="">-- Select an event --</option>
+          </select>
+        </div>
+
+        <div id="eventBanner" class="event-banner mb-3" style="display:none;">
+          <div>
+            <div class="event-banner-label">Issuing to</div>
+            <div class="event-banner-name" id="bannerEventName">-</div>
+            <div class="event-banner-meta">
+              <span class="me-3"><i class="bi bi-tag"></i><span id="bannerEventId"></span></span>
+              <span class="me-3"><i class="bi bi-calendar3"></i><span id="bannerEventDate"></span></span>
+              <span><i class="bi bi-geo-alt"></i><span id="bannerEventLocation"></span></span>
+            </div>
+          </div>
+          <div>
+            <span class="badge-status upcoming" id="bannerEventStatus">Upcoming</span>
+          </div>
+        </div>
+
+        <div class="scanner-box mb-3" id="scannerBox">
+          <div id="qr-reader" style="width:100%;"></div>
+          <div class="scanner-placeholder" id="scannerPlaceholder">
+            <i class="bi bi-camera"></i>
+            <p><strong>Camera scanner ready</strong></p>
+            <p class="mt-2" style="font-size:12px; color:#98a1ad;">Select an event and click "Start Scanner".<br>Allow camera permission when prompted.</p>
+          </div>
+        </div>
+
+        <div class="d-flex gap-2 flex-wrap mb-3">
+          <button class="btn btn-nr-primary" id="startScanBtn" onclick="startScanner()"><i class="bi bi-camera-video me-1"></i>Start Scanner</button>
+          <button class="btn btn-nr-outline" id="stopScanBtn" onclick="stopScanner()" disabled><i class="bi bi-stop-circle me-1"></i>Stop</button>
+        </div>
+
+        <div class="border-top pt-3">
+          <label class="form-label">Manual QR Code Entry (backup)</label>
+          <div class="d-flex gap-2">
+            <input type="text" class="form-control" id="manualQr" placeholder="Enter QR code number (e.g. QR001)" autocomplete="off">
+            <button class="btn btn-nr-dark" id="manualSubmitBtn" onclick="submitManualQr()">Issue</button>
+          </div>
+          <div class="form-text">Use this if camera scanning is unavailable.</div>
+        </div>
+
+        <div id="scanStatus" class="scan-status"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-7">
+    <div class="panel mb-3">
+      <div class="panel-header">
+        <div>
+          <h3 class="panel-title"><i class="bi bi-info-circle"></i> Last Scanned Device</h3>
+          <p class="panel-subtitle">Details of the most recent scan</p>
+        </div>
+      </div>
+      <div class="panel-body">
+        <div class="device-preview" id="devicePreview">
+          <div class="row g-2">
+            <div class="col-sm-6 col-md-4">
+              <div class="preview-label">Device ID</div>
+              <div class="preview-value" id="pvDeviceId">-</div>
+            </div>
+            <div class="col-sm-6 col-md-4">
+              <div class="preview-label">Device Name</div>
+              <div class="preview-value" id="pvDeviceName">-</div>
+            </div>
+            <div class="col-sm-6 col-md-4">
+              <div class="preview-label">Category</div>
+              <div class="preview-value" id="pvCategory">-</div>
+            </div>
+            <div class="col-sm-6 col-md-4">
+              <div class="preview-label">QR Code</div>
+              <div class="preview-value" id="pvQr">-</div>
+            </div>
+            <div class="col-sm-6 col-md-4">
+              <div class="preview-label">Branch</div>
+              <div class="preview-value" id="pvBranch">-</div>
+            </div>
+            <div class="col-sm-6 col-md-4">
+              <div class="preview-label">Status</div>
+              <div class="preview-value" id="pvStatus">-</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-header">
+        <div>
+          <h3 class="panel-title"><i class="bi bi-list-check"></i> Issued Devices (This Event)</h3>
+          <p class="panel-subtitle">Live list of devices allocated to the selected event</p>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+          <span class="badge-status at-event" id="issuedCountBadge">0 issued</span>
+          <button class="btn btn-nr-outline btn-sm-nr" onclick="loadIssuedList()"><i class="bi bi-arrow-clockwise"></i></button>
+        </div>
+      </div>
+      <div class="panel-body compact">
+        <div class="table-wrap">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Device ID</th>
+                <th>Device Name</th>
+                <th>QR Code</th>
+                <th>Category</th>
+                <th>Issue Time</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="issuedBody">
+              <tr class="empty-row"><td colspan="7">Select an event to see issued devices.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/scanner.js') }}"></script>
+<script>
+let events = [];
+let scanner = null;
+let scanBusy = false;
+
+async function loadEvents() {
+  events = await apiFetch('/api/events/list');
+  const sel = document.getElementById('eventSelect');
+  const current = sel.value;
+  sel.innerHTML = '<option value="">-- Select an event --</option>' +
+    events.map(e => `<option value="${e.id}">${escapeHtml(e.event_name)} (${escapeHtml(e.event_id)}) - ${escapeHtml(e.status)}</option>`).join('');
+  // preselect from query param
+  const params = new URLSearchParams(window.location.search);
+  const pre = params.get('event_id');
+  if (pre && events.find(e => String(e.id) === String(pre))) {
+    sel.value = pre;
+  } else if (current) {
+    sel.value = current;
+  }
+  updateEventBanner();
+  await loadIssuedList();
+}
+
+function updateEventBanner() {
+  const id = document.getElementById('eventSelect').value;
+  const ev = events.find(e => String(e.id) === String(id));
+  const banner = document.getElementById('eventBanner');
+  if (!ev) { banner.style.display = 'none'; return; }
+  banner.style.display = 'flex';
+  document.getElementById('bannerEventName').textContent = ev.event_name;
+  document.getElementById('bannerEventId').textContent = ev.event_id;
+  document.getElementById('bannerEventDate').textContent = ev.event_date || 'No date';
+  document.getElementById('bannerEventLocation').textContent = ev.location || 'No location';
+  const st = document.getElementById('bannerEventStatus');
+  st.className = 'badge-status ' + (ev.status === 'Completed' ? 'completed' : ev.status === 'Ongoing' ? 'ongoing' : 'upcoming');
+  st.textContent = ev.status;
+}
+
+function showScanStatus(message, type) {
+  const el = document.getElementById('scanStatus');
+  el.className = 'scan-status show ' + type;
+  el.innerHTML = message;
+}
+
+function setPreview(device) {
+  document.getElementById('pvDeviceId').textContent = device?.device_id || '-';
+  document.getElementById('pvDeviceName').textContent = device?.device_name || '-';
+  document.getElementById('pvCategory').textContent = device?.category || '-';
+  document.getElementById('pvQr').textContent = device?.qr_code || '-';
+  document.getElementById('pvBranch').textContent = device?.branch_name || '-';
+  const st = document.getElementById('pvStatus');
+  if (device?.status) {
+    st.innerHTML = statusBadge(device.status);
+  } else {
+    st.textContent = '-';
+  }
+}
+
+async function handleQrScan(qrText) {
+  if (scanBusy) return;
+  const eventId = document.getElementById('eventSelect').value;
+  if (!eventId) {
+    showScanStatus('<i class="bi bi-exclamation-triangle me-1"></i> Please select an event before scanning.', 'error');
+    playBeep('error');
+    return;
+  }
+  scanBusy = true;
+  try {
+    const data = await apiFetch('/api/scan/outward', {
+      method: 'POST',
+      body: { qr_code: qrText, event_id: Number(eventId), operator_name: 'Operator' }
+    });
+    setPreview(data.device);
+    showScanStatus(`<i class="bi bi-check-circle-fill me-1"></i> ${escapeHtml(data.message)}`, 'success');
+    playBeep('success');
+    await loadIssuedList();
+  } catch (err) {
+    // Try to show device info if lookup gives it
+    try {
+      const lookup = await apiFetch('/api/devices/lookup?qr=' + encodeURIComponent(qrText));
+      if (lookup.device) setPreview(lookup.device);
+    } catch (e) { /* ignore */ }
+    showScanStatus(`<i class="bi bi-x-circle-fill me-1"></i> ${escapeHtml(err.message)}`, 'error');
+    playBeep('error');
+  } finally {
+    // small delay to avoid double scans being processed
+    setTimeout(() => { scanBusy = false; }, 800);
+  }
+}
+
+async function submitManualQr() {
+  const input = document.getElementById('manualQr');
+  const qr = input.value.trim();
+  if (!qr) { showScanStatus('Enter a QR code number first.', 'error'); return; }
+  const btn = document.getElementById('manualSubmitBtn');
+  setLoading(btn, true, 'Issuing...');
+  try {
+    await handleQrScan(qr);
+    input.value = '';
+    input.focus();
+  } finally {
+    setLoading(btn, false);
+  }
+}
+
+async function loadIssuedList() {
+  const eventId = document.getElementById('eventSelect').value;
+  const tbody = document.getElementById('issuedBody');
+  const badge = document.getElementById('issuedCountBadge');
+  if (!eventId) {
+    tbody.innerHTML = '<tr class="empty-row"><td colspan="7">Select an event to see issued devices.</td></tr>';
+    badge.textContent = '0 issued';
+    return;
+  }
+  try {
+    const rows = await apiFetch('/api/scan/outward/event/' + eventId);
+    badge.textContent = `${rows.length} issued`;
+    if (!rows.length) {
+      tbody.innerHTML = '<tr class="empty-row"><td colspan="7">No devices issued to this event yet. Scan a QR code to begin.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = rows.map((r, i) => `
+      <tr>
+        <td>${i + 1}</td>
+        <td class="fw-700">${escapeHtml(r.device_code)}</td>
+        <td>${escapeHtml(r.device_name)}</td>
+        <td><code class="inline">${escapeHtml(r.qr_code)}</code></td>
+        <td>${escapeHtml(r.category || '-')}</td>
+        <td>${fmtDateTime(r.issue_date)}</td>
+        <td>${statusBadge('Issued')}</td>
+      </tr>
+    `).join('');
+  } catch (err) {
+    console.error(err);
+    tbody.innerHTML = `<tr class="empty-row"><td colspan="7" class="text-danger">Failed to load list: ${escapeHtml(err.message)}</td></tr>`;
+  }
+}
+
+async function startScanner() {
+  const eventId = document.getElementById('eventSelect').value;
+  if (!eventId) {
+    showScanStatus('<i class="bi bi-exclamation-triangle me-1"></i> Select an event first.', 'error');
+    return;
+  }
+  try {
+    document.getElementById('scannerPlaceholder').style.display = 'none';
+    if (!scanner) {
+      scanner = new NovaScanner({
+        elementId: 'qr-reader',
+        onScan: (text) => handleQrScan(text),
+        onError: () => {}
+      });
+    }
+    await scanner.start();
+    document.getElementById('startScanBtn').disabled = true;
+    document.getElementById('stopScanBtn').disabled = false;
+    showScanStatus('<i class="bi bi-camera-video me-1"></i> Scanner is active. Point the camera at a device QR code.', 'info');
+  } catch (err) {
+    document.getElementById('scannerPlaceholder').style.display = 'block';
+    document.getElementById('startScanBtn').disabled = false;
+    document.getElementById('stopScanBtn').disabled = true;
+    showScanStatus(`<i class="bi bi-x-circle me-1"></i> Camera error: ${escapeHtml(err.message || err)}. Use manual entry or run over HTTPS on mobile.`, 'error');
+    console.error(err);
+  }
+}
+
+async function stopScanner() {
+  if (scanner) await scanner.stop();
+  document.getElementById('startScanBtn').disabled = false;
+  document.getElementById('stopScanBtn').disabled = true;
+  document.getElementById('scannerPlaceholder').style.display = 'block';
+  showScanStatus('Scanner stopped.', 'info');
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
+  try {
+    await loadEvents();
+  } catch (e) {
+    showToast('Failed to load events: ' + e.message, 'error');
+  }
+  document.getElementById('eventSelect').addEventListener('change', async () => {
+    updateEventBanner();
+    await loadIssuedList();
+  });
+  document.getElementById('manualQr').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); submitManualQr(); }
+  });
+});
+
+window.addEventListener('beforeunload', () => { if (scanner) scanner.stop(); });
+</script>
+{% endblock %}

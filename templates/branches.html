@@ -1,0 +1,243 @@
+{% extends "base.html" %}
+{% block title %}Branch Management - NovaRace{% endblock %}
+{% block page_title %}Branch Management{% endblock %}
+{% block page_subtitle %}Manage office branches and view branch-wise inventory{% endblock %}
+
+{% block content %}
+<div class="row g-3 section-gap">
+  <div class="col-lg-4">
+    <div class="panel h-100">
+      <div class="panel-header">
+        <div>
+          <h3 class="panel-title"><i class="bi bi-building-add"></i> Add / Edit Branch</h3>
+          <p class="panel-subtitle">Create branches for multi-location inventory</p>
+        </div>
+      </div>
+      <div class="panel-body">
+        <input type="hidden" id="branchId">
+        <div class="mb-3">
+          <label class="form-label">Branch Name <span class="text-danger">*</span></label>
+          <input type="text" class="form-control" id="branchName" placeholder="e.g. Main Office">
+        </div>
+        <div class="mb-3">
+          <label class="form-label">Location</label>
+          <input type="text" class="form-control" id="branchLocation" placeholder="e.g. Bengaluru">
+        </div>
+        <div class="d-flex gap-2">
+          <button class="btn btn-nr-primary" id="saveBranchBtn" onclick="saveBranch()">Save Branch</button>
+          <button class="btn btn-nr-outline" onclick="resetBranchForm()">Clear</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-8">
+    <div class="panel h-100">
+      <div class="panel-header">
+        <div>
+          <h3 class="panel-title"><i class="bi bi-building"></i> Branches</h3>
+          <p class="panel-subtitle">Branch list with device counts</p>
+        </div>
+        <button class="btn btn-nr-outline btn-sm-nr" onclick="exportBranchInventory()"><i class="bi bi-file-earmark-excel me-1"></i>Export Branch Inventory</button>
+      </div>
+      <div class="panel-body compact">
+        <div class="table-wrap">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Branch</th>
+                <th>Location</th>
+                <th>Total Devices</th>
+                <th>Available</th>
+                <th>At Event</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="branchesBody">
+              <tr class="empty-row"><td colspan="6">Loading branches...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-header">
+    <div>
+      <h3 class="panel-title"><i class="bi bi-diagram-3"></i> Branch-wise Inventory</h3>
+      <p class="panel-subtitle">View devices assigned to a branch</p>
+    </div>
+  </div>
+  <div class="panel-body">
+    <div class="filters-bar mb-3">
+      <div class="filter-group">
+        <label class="form-label">Branch</label>
+        <select class="form-select" id="reportBranchFilter" onchange="loadBranchInventory()">
+          <option value="">All Branches</option>
+        </select>
+      </div>
+      <div class="filter-group">
+        <label class="form-label">Status</label>
+        <select class="form-select" id="reportStatusFilter" onchange="loadBranchInventory()">
+          <option value="">All Statuses</option>
+          <option>Available</option>
+          <option>At Event</option>
+          <option>Reserved</option>
+          <option>Under Maintenance</option>
+          <option>Damaged</option>
+          <option>Missing</option>
+        </select>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Device ID</th>
+            <th>Name</th>
+            <th>Category</th>
+            <th>QR</th>
+            <th>Branch</th>
+            <th>Status</th>
+            <th>Assigned Event</th>
+          </tr>
+        </thead>
+        <tbody id="branchInventoryBody">
+          <tr class="empty-row"><td colspan="7">Loading...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let branches = [];
+
+async function loadBranches() {
+  branches = await apiFetch('/api/branches');
+  renderBranches();
+  const sel = document.getElementById('reportBranchFilter');
+  const current = sel.value;
+  sel.innerHTML = '<option value="">All Branches</option>' + branches.map(b => `<option value="${b.id}">${escapeHtml(b.branch_name)}</option>`).join('');
+  sel.value = current;
+}
+
+function renderBranches() {
+  const tbody = document.getElementById('branchesBody');
+  if (!branches.length) {
+    tbody.innerHTML = '<tr class="empty-row"><td colspan="6">No branches found.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = branches.map(b => `
+    <tr>
+      <td class="fw-700">${escapeHtml(b.branch_name)}</td>
+      <td>${escapeHtml(b.location || '-')}</td>
+      <td>${b.device_count || 0}</td>
+      <td>${b.available_count || 0}</td>
+      <td>${b.at_event_count || 0}</td>
+      <td>
+        <div class="table-actions">
+          <button class="btn-table" onclick="editBranch(${b.id})" title="Edit"><i class="bi bi-pencil"></i></button>
+          <button class="btn-table danger" onclick="deleteBranch(${b.id}, '${escapeHtml(b.branch_name)}')" title="Delete"><i class="bi bi-trash"></i></button>
+        </div>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function editBranch(id) {
+  const b = branches.find(x => x.id === id);
+  if (!b) return;
+  document.getElementById('branchId').value = b.id;
+  document.getElementById('branchName').value = b.branch_name;
+  document.getElementById('branchLocation').value = b.location || '';
+  document.getElementById('branchName').focus();
+}
+
+function resetBranchForm() {
+  document.getElementById('branchId').value = '';
+  document.getElementById('branchName').value = '';
+  document.getElementById('branchLocation').value = '';
+}
+
+async function saveBranch() {
+  const id = document.getElementById('branchId').value;
+  const payload = {
+    branch_name: document.getElementById('branchName').value.trim(),
+    location: document.getElementById('branchLocation').value.trim()
+  };
+  if (!payload.branch_name) { showToast('Branch name is required', 'warning'); return; }
+  const btn = document.getElementById('saveBranchBtn');
+  try {
+    setLoading(btn, true, 'Saving...');
+    if (id) {
+      await apiFetch('/api/branches/' + id, { method: 'PUT', body: payload });
+      showToast('Branch updated');
+    } else {
+      await apiFetch('/api/branches', { method: 'POST', body: payload });
+      showToast('Branch created');
+    }
+    resetBranchForm();
+    await loadBranches();
+    await loadBranchInventory();
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    setLoading(btn, false);
+  }
+}
+
+async function deleteBranch(id, name) {
+  if (!confirm(`Delete branch "${name}"? This is only allowed when no devices are assigned.`)) return;
+  try {
+    await apiFetch('/api/branches/' + id, { method: 'DELETE' });
+    showToast('Branch deleted');
+    await loadBranches();
+    await loadBranchInventory();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function loadBranchInventory() {
+  const branchId = document.getElementById('reportBranchFilter').value;
+  const status = document.getElementById('reportStatusFilter').value;
+  const params = new URLSearchParams();
+  if (branchId) params.set('branch_id', branchId);
+  if (status) params.set('status', status);
+  const rows = await apiFetch('/api/devices?' + params.toString());
+  const tbody = document.getElementById('branchInventoryBody');
+  if (!rows.length) {
+    tbody.innerHTML = '<tr class="empty-row"><td colspan="7">No devices found for the selected filters.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map(d => `
+    <tr>
+      <td class="fw-700">${escapeHtml(d.device_id)}</td>
+      <td>${escapeHtml(d.device_name)}</td>
+      <td>${escapeHtml(d.category || '-')}</td>
+      <td><code class="inline">${escapeHtml(d.qr_code)}</code></td>
+      <td>${escapeHtml(d.branch_name || '-')}</td>
+      <td>${statusBadge(d.status)}</td>
+      <td>${d.assigned_event ? escapeHtml(d.assigned_event) : '<span class="muted">-</span>'}</td>
+    </tr>
+  `).join('');
+}
+
+function exportBranchInventory() {
+  window.location.href = '/api/export/branch-inventory';
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
+  try {
+    await loadBranches();
+    await loadBranchInventory();
+  } catch (e) {
+    showToast('Failed to load branches: ' + e.message, 'error');
+  }
+});
+</script>
+{% endblock %}

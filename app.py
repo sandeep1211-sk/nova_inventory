@@ -1,0 +1,1006 @@
+import os
+import sqlite3
+from datetime import datetime
+from flask import Flask, render_template, request, jsonify, send_file
+from werkzeug.utils import secure_filename
+import pandas as pd
+
+from database import get_db, init_db, now_ts, rows_to_dicts, row_to_dict
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+UPLOAD_FOLDER = os.path.join(BASE_DIR, "uploads")
+EXPORT_FOLDER = os.path.join(BASE_DIR, "exports")
+
+app = Flask(__name__)
+app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
+app.config["EXPORT_FOLDER"] = EXPORT_FOLDER
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
+
+os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+os.makedirs(EXPORT_FOLDER, exist_ok=True)
+
+ALLOWED_STATUSES = {"Available", "At Event", "Reserved", "Under Maintenance", "Damaged", "Missing"}
+
+
+def parse_date(value):
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return ""
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%d")
+    s = str(value).strip()
+    if not s or s.lower() == "nan":
+        return ""
+    for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%m/%d/%Y", "%Y/%m/%d", "%d-%m-%Y %H:%M:%S"):
+        try:
+            return datetime.strptime(s, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    try:
+        dt = pd.to_datetime(s, dayfirst=True, errors="coerce")
+        if pd.isna(dt):
+            return s
+        return dt.strftime("%Y-%m-%d")
+    except Exception:
+        return s
+
+
+def normalize_status(status):
+    s = str(status or "").strip()
+    if not s:
+        return "Available"
+    mapping = {
+        "available": "Available",
+        "at event": "At Event",
+        "atevent": "At Event",
+        "reserved": "Reserved",
+        "under maintenance": "Under Maintenance",
+        "maintenance": "Under Maintenance",
+        "damaged": "Damaged",
+        "missing": "Missing",
+    }
+    return mapping.get(s.lower(), s)
+
+
+def get_or_create_branch(conn, branch_name):
+    name = str(branch_name or "").strip() or "Main Office"
+    cur = conn.execute("SELECT id FROM branches WHERE lower(branch_name)=lower(?)", (name,))
+    row = cur.fetchone()
+    if row:
+        return row["id"]
+    cur = conn.execute("INSERT INTO branches (branch_name, location) VALUES (?, '')", (name,))
+    return cur.lastrowid
+
+
+def device_with_branch(conn, device_id=None, qr_code=None):
+    query = """
+        SELECT d.*, b.branch_name,
+        (SELECT e.event_name FROM allocations a
+         JOIN events e ON e.id = a.event_id
+         WHERE a.device_id = d.id AND a.allocation_status = 'Issued'
+         ORDER BY a.id DESC LIMIT 1) AS assigned_event_name,
+        (SELECT e.event_id FROM allocations a
+         JOIN events e ON e.id = a.event_id
+         WHERE a.device_id = d.id AND a.allocation_status = 'Issued'
+         ORDER BY a.id DESC LIMIT 1) AS assigned_event_code,
+        (SELECT a.event_id FROM allocations a
+         WHERE a.device_id = d.id AND a.allocation_status = 'Issued'
+         ORDER BY a.id DESC LIMIT 1) AS assigned_event_db_id,
+        (SELECT a.id FROM allocations a
+         WHERE a.device_id = d.id AND a.allocation_status = 'Issued'
+         ORDER BY a.id DESC LIMIT 1) AS active_allocation_id,
+        (SELECT a.issue_date FROM allocations a
+         WHERE a.device_id = d.id AND a.allocation_status = 'Issued'
+         ORDER BY a.id DESC LIMIT 1) AS issue_date
+        FROM devices d
+        LEFT JOIN branches b ON b.id = d.branch_id
+    """
+    if device_id is not None:
+        row = conn.execute(query + " WHERE d.device_id = ?", (device_id,)).fetchone()
+    elif qr_code is not None:
+        row = conn.execute(query + " WHERE lower(d.qr_code) = lower(?)", (qr_code,)).fetchone()
+    else:
+        return None
+    return row_to_dict(row)
+
+
+# -------------------- PAGE ROUTES --------------------
+@app.route("/")
+def dashboard_page():
+    return render_template("dashboard.html", active_page="dashboard")
+
+@app.route("/inventory")
+def inventory_page():
+    return render_template("inventory.html", active_page="inventory")
+
+@app.route("/events")
+def events_page():
+    return render_template("events.html", active_page="events")
+
+@app.route("/outward-scan")
+def outward_scan_page():
+    return render_template("outward_scan.html", active_page="outward")
+
+@app.route("/return-scan")
+def return_scan_page():
+    return render_template("return_scan.html", active_page="return")
+
+@app.route("/event-tracking")
+def event_tracking_page():
+    return render_template("event_tracking.html", active_page="tracking")
+
+@app.route("/movement-history")
+def movement_history_page():
+    return render_template("movement_history.html", active_page="history")
+
+@app.route("/branches")
+def branches_page():
+    return render_template("branches.html", active_page="branches")
+
+@app.route("/reports")
+def reports_page():
+    return render_template("reports.html", active_page="reports")
+
+
+# -------------------- DASHBOARD API --------------------
+@app.route("/api/dashboard")
+def api_dashboard():
+    conn = get_db()
+    totals = {
+        "total_devices": conn.execute("SELECT COUNT(*) c FROM devices").fetchone()["c"],
+        "available_devices": conn.execute("SELECT COUNT(*) c FROM devices WHERE status='Available'").fetchone()["c"],
+        "at_event_devices": conn.execute("SELECT COUNT(*) c FROM devices WHERE status='At Event'").fetchone()["c"],
+        "reserved_devices": conn.execute("SELECT COUNT(*) c FROM devices WHERE status='Reserved'").fetchone()["c"],
+        "maintenance_devices": conn.execute("SELECT COUNT(*) c FROM devices WHERE status='Under Maintenance'").fetchone()["c"],
+        "damaged_devices": conn.execute("SELECT COUNT(*) c FROM devices WHERE status='Damaged'").fetchone()["c"],
+        "missing_devices": conn.execute("SELECT COUNT(*) c FROM devices WHERE status='Missing'").fetchone()["c"],
+        "active_events": conn.execute("SELECT COUNT(*) c FROM events WHERE status IN ('Upcoming','Ongoing')").fetchone()["c"],
+    }
+    recent_movements = rows_to_dicts(conn.execute("""
+        SELECT mh.*, d.device_id AS device_code, d.device_name, d.qr_code,
+               e.event_name, e.event_id AS event_code, b.branch_name
+        FROM movement_history mh
+        JOIN devices d ON d.id = mh.device_id
+        LEFT JOIN events e ON e.id = mh.event_id
+        LEFT JOIN branches b ON b.id = mh.branch_id
+        ORDER BY mh.id DESC LIMIT 10
+    """).fetchall())
+    running_events = rows_to_dicts(conn.execute("""
+        SELECT e.*,
+          (SELECT COUNT(*) FROM allocations a WHERE a.event_id=e.id AND a.allocation_status='Issued') AS issued_count,
+          (SELECT COUNT(*) FROM allocations a WHERE a.event_id=e.id AND a.allocation_status='Returned') AS returned_count
+        FROM events e WHERE e.status IN ('Upcoming','Ongoing')
+        ORDER BY e.event_date ASC, e.id DESC LIMIT 10
+    """).fetchall())
+    recently_returned = rows_to_dicts(conn.execute("""
+        SELECT a.*, d.device_id AS device_code, d.device_name, d.qr_code, e.event_name, e.event_id AS event_code
+        FROM allocations a
+        JOIN devices d ON d.id = a.device_id
+        JOIN events e ON e.id = a.event_id
+        WHERE a.allocation_status='Returned'
+        ORDER BY a.return_date DESC, a.id DESC LIMIT 10
+    """).fetchall())
+    category_dist = rows_to_dicts(conn.execute("""
+        SELECT COALESCE(NULLIF(category,''),'Uncategorized') AS category, COUNT(*) AS count
+        FROM devices GROUP BY category ORDER BY count DESC
+    """).fetchall())
+    event_allocation = rows_to_dicts(conn.execute("""
+        SELECT e.event_name, e.event_id AS event_code,
+               SUM(CASE WHEN a.allocation_status='Issued' THEN 1 ELSE 0 END) AS issued,
+               SUM(CASE WHEN a.allocation_status='Returned' THEN 1 ELSE 0 END) AS returned
+        FROM events e
+        LEFT JOIN allocations a ON a.event_id = e.id
+        GROUP BY e.id
+        HAVING (issued + returned) > 0
+        ORDER BY issued DESC LIMIT 10
+    """).fetchall())
+    conn.close()
+    return jsonify({"totals": totals, "recent_movements": recent_movements, "running_events": running_events,
+                    "recently_returned": recently_returned, "category_dist": category_dist, "event_allocation": event_allocation})
+
+
+# -------------------- BRANCHES API --------------------
+@app.route("/api/branches", methods=["GET", "POST"])
+def api_branches():
+    conn = get_db()
+    if request.method == "POST":
+        data = request.get_json(force=True)
+        name = (data.get("branch_name") or "").strip()
+        location = (data.get("location") or "").strip()
+        if not name:
+            conn.close()
+            return jsonify({"ok": False, "error": "Branch name is required"}), 400
+        try:
+            conn.execute("INSERT INTO branches (branch_name, location) VALUES (?, ?)", (name, location))
+            conn.commit()
+        except sqlite3.IntegrityError:
+            conn.close()
+            return jsonify({"ok": False, "error": "Branch already exists"}), 400
+        conn.close()
+        return jsonify({"ok": True})
+    rows = rows_to_dicts(conn.execute("""
+        SELECT b.*,
+          (SELECT COUNT(*) FROM devices d WHERE d.branch_id=b.id) AS device_count,
+          (SELECT COUNT(*) FROM devices d WHERE d.branch_id=b.id AND d.status='Available') AS available_count,
+          (SELECT COUNT(*) FROM devices d WHERE d.branch_id=b.id AND d.status='At Event') AS at_event_count
+        FROM branches b ORDER BY b.branch_name
+    """).fetchall())
+    conn.close()
+    return jsonify(rows)
+
+
+@app.route("/api/branches/<int:branch_id>", methods=["PUT", "DELETE"])
+def api_branch_detail(branch_id):
+    conn = get_db()
+    if request.method == "PUT":
+        data = request.get_json(force=True)
+        name = (data.get("branch_name") or "").strip()
+        location = (data.get("location") or "").strip()
+        if not name:
+            conn.close()
+            return jsonify({"ok": False, "error": "Branch name is required"}), 400
+        try:
+            conn.execute("UPDATE branches SET branch_name=?, location=? WHERE id=?", (name, location, branch_id))
+            conn.commit()
+        except sqlite3.IntegrityError:
+            conn.close()
+            return jsonify({"ok": False, "error": "Branch name already exists"}), 400
+        conn.close()
+        return jsonify({"ok": True})
+    in_use = conn.execute("SELECT COUNT(*) c FROM devices WHERE branch_id=?", (branch_id,)).fetchone()["c"]
+    if in_use > 0:
+        conn.close()
+        return jsonify({"ok": False, "error": "Cannot delete branch with assigned devices"}), 400
+    conn.execute("DELETE FROM branches WHERE id=?", (branch_id,))
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
+# -------------------- DEVICES / INVENTORY API --------------------
+@app.route("/api/devices")
+def api_devices():
+    conn = get_db()
+    q = (request.args.get("q") or "").strip().lower()
+    status = (request.args.get("status") or "").strip()
+    category = (request.args.get("category") or "").strip()
+    branch_id = (request.args.get("branch_id") or "").strip()
+    sql = """
+        SELECT d.*, b.branch_name,
+        (SELECT e.event_name FROM allocations a JOIN events e ON e.id=a.event_id
+         WHERE a.device_id=d.id AND a.allocation_status='Issued' ORDER BY a.id DESC LIMIT 1) AS assigned_event
+        FROM devices d LEFT JOIN branches b ON b.id = d.branch_id WHERE 1=1
+    """
+    params = []
+    if q:
+        sql += " AND (lower(d.device_id) LIKE ? OR lower(d.device_name) LIKE ? OR lower(d.qr_code) LIKE ? OR lower(d.category) LIKE ?)"
+        like = f"%{q}%"
+        params.extend([like, like, like, like])
+    if status:
+        sql += " AND d.status = ?"; params.append(status)
+    if category:
+        sql += " AND d.category = ?"; params.append(category)
+    if branch_id:
+        sql += " AND d.branch_id = ?"; params.append(branch_id)
+    sql += " ORDER BY d.updated_at DESC, d.id DESC"
+    rows = rows_to_dicts(conn.execute(sql, params).fetchall())
+    conn.close()
+    return jsonify(rows)
+
+
+@app.route("/api/devices/meta")
+def api_devices_meta():
+    conn = get_db()
+    categories = [r["category"] for r in conn.execute(
+        "SELECT DISTINCT category FROM devices WHERE category IS NOT NULL AND category != '' ORDER BY category").fetchall()]
+    conn.close()
+    return jsonify({"categories": categories, "statuses": ["Available", "At Event", "Reserved", "Under Maintenance", "Damaged", "Missing"]})
+
+
+@app.route("/api/devices", methods=["POST"])
+def api_devices_create():
+    data = request.get_json(force=True)
+    device_id = (data.get("device_id") or "").strip()
+    device_name = (data.get("device_name") or "").strip()
+    category = (data.get("category") or "").strip()
+    qr_code = (data.get("qr_code") or "").strip()
+    branch_id = data.get("branch_id")
+    status = normalize_status(data.get("status") or "Available")
+    if not device_id or not device_name or not qr_code:
+        return jsonify({"ok": False, "error": "Device ID, Device Name and QR Code are required"}), 400
+    if status not in ALLOWED_STATUSES:
+        return jsonify({"ok": False, "error": f"Invalid status: {status}"}), 400
+    conn = get_db()
+    try:
+        if branch_id in ("", None):
+            row = conn.execute("SELECT id FROM branches ORDER BY id LIMIT 1").fetchone()
+            branch_id = row["id"] if row else None
+        conn.execute("""INSERT INTO devices (device_id, device_name, category, qr_code, branch_id, status, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                     (device_id, device_name, category, qr_code, branch_id, status, now_ts(), now_ts()))
+        conn.commit()
+    except sqlite3.IntegrityError as e:
+        conn.close()
+        msg = "Duplicate Device ID or QR Code"
+        if "qr_code" in str(e).lower(): msg = "QR Code already exists"
+        if "device_id" in str(e).lower(): msg = "Device ID already exists"
+        return jsonify({"ok": False, "error": msg}), 400
+    conn.close()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/devices/<int:dev_db_id>", methods=["PUT"])
+def api_devices_update(dev_db_id):
+    data = request.get_json(force=True)
+    device_id = (data.get("device_id") or "").strip()
+    device_name = (data.get("device_name") or "").strip()
+    category = (data.get("category") or "").strip()
+    qr_code = (data.get("qr_code") or "").strip()
+    branch_id = data.get("branch_id")
+    status = normalize_status(data.get("status") or "Available")
+    if not device_id or not device_name or not qr_code:
+        return jsonify({"ok": False, "error": "Device ID, Device Name and QR Code are required"}), 400
+    conn = get_db()
+    active = conn.execute("SELECT id FROM allocations WHERE device_id=? AND allocation_status='Issued'", (dev_db_id,)).fetchone()
+    if active and status != "At Event":
+        conn.close()
+        return jsonify({"ok": False, "error": "Device is currently allocated to an event. Return it before changing status."}), 400
+    try:
+        conn.execute("""UPDATE devices SET device_id=?, device_name=?, category=?, qr_code=?, branch_id=?, status=?, updated_at=?
+                        WHERE id=?""",
+                     (device_id, device_name, category, qr_code, branch_id, status, now_ts(), dev_db_id))
+        conn.commit()
+    except sqlite3.IntegrityError:
+        conn.close()
+        return jsonify({"ok": False, "error": "Duplicate Device ID or QR Code"}), 400
+    conn.close()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/devices/<int:dev_db_id>", methods=["DELETE"])
+def api_devices_delete(dev_db_id):
+    conn = get_db()
+    active = conn.execute("SELECT id FROM allocations WHERE device_id=? AND allocation_status='Issued'", (dev_db_id,)).fetchone()
+    if active:
+        conn.close()
+        return jsonify({"ok": False, "error": "Cannot delete a device that is currently allocated to an event"}), 400
+    has_history = conn.execute("SELECT id FROM movement_history WHERE device_id=? LIMIT 1", (dev_db_id,)).fetchone()
+    if has_history:
+        conn.close()
+        return jsonify({"ok": False, "error": "Cannot delete device with movement history. Mark as Missing/Damaged instead."}), 400
+    conn.execute("DELETE FROM allocations WHERE device_id=?", (dev_db_id,))
+    conn.execute("DELETE FROM devices WHERE id=?", (dev_db_id,))
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/devices/lookup")
+def api_device_lookup():
+    qr = (request.args.get("qr") or "").strip()
+    if not qr:
+        return jsonify({"ok": False, "error": "QR code is required"}), 400
+    conn = get_db()
+    device = device_with_branch(conn, qr_code=qr)
+    conn.close()
+    if not device:
+        return jsonify({"ok": False, "error": "Device Not Found"}), 404
+    return jsonify({"ok": True, "device": device})
+
+
+# -------------------- EVENTS API --------------------
+@app.route("/api/events")
+def api_events():
+    conn = get_db()
+    q = (request.args.get("q") or "").strip().lower()
+    status = (request.args.get("status") or "").strip()
+    sql = """
+        SELECT e.*,
+          (SELECT COUNT(*) FROM allocations a WHERE a.event_id=e.id AND a.allocation_status='Issued') AS issued_count,
+          (SELECT COUNT(*) FROM allocations a WHERE a.event_id=e.id AND a.allocation_status='Returned') AS returned_count,
+          (SELECT COUNT(*) FROM allocations a WHERE a.event_id=e.id) AS total_allocations
+        FROM events e WHERE 1=1
+    """
+    params = []
+    if q:
+        sql += " AND (lower(e.event_id) LIKE ? OR lower(e.event_name) LIKE ? OR lower(e.location) LIKE ?)"
+        like = f"%{q}%"; params.extend([like, like, like])
+    if status:
+        sql += " AND e.status = ?"; params.append(status)
+    sql += " ORDER BY e.event_date DESC, e.id DESC"
+    rows = rows_to_dicts(conn.execute(sql, params).fetchall())
+    conn.close()
+    return jsonify(rows)
+
+
+@app.route("/api/events/list")
+def api_events_list():
+    conn = get_db()
+    rows = rows_to_dicts(conn.execute(
+        "SELECT id, event_id, event_name, event_date, location, status FROM events ORDER BY event_date DESC, id DESC").fetchall())
+    conn.close()
+    return jsonify(rows)
+
+
+@app.route("/api/events", methods=["POST"])
+def api_events_create():
+    data = request.get_json(force=True)
+    event_id = (data.get("event_id") or "").strip()
+    event_name = (data.get("event_name") or "").strip()
+    event_date = parse_date(data.get("event_date"))
+    location = (data.get("location") or "").strip()
+    status = (data.get("status") or "Upcoming").strip() or "Upcoming"
+    if not event_id or not event_name:
+        return jsonify({"ok": False, "error": "Event ID and Event Name are required"}), 400
+    conn = get_db()
+    try:
+        conn.execute("""INSERT INTO events (event_id, event_name, event_date, location, status, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?)""", (event_id, event_name, event_date, location, status, now_ts()))
+        conn.commit()
+    except sqlite3.IntegrityError:
+        conn.close()
+        return jsonify({"ok": False, "error": "Event ID already exists"}), 400
+    conn.close()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/events/<int:ev_db_id>", methods=["PUT"])
+def api_events_update(ev_db_id):
+    data = request.get_json(force=True)
+    event_id = (data.get("event_id") or "").strip()
+    event_name = (data.get("event_name") or "").strip()
+    event_date = parse_date(data.get("event_date"))
+    location = (data.get("location") or "").strip()
+    status = (data.get("status") or "Upcoming").strip() or "Upcoming"
+    if not event_id or not event_name:
+        return jsonify({"ok": False, "error": "Event ID and Event Name are required"}), 400
+    conn = get_db()
+    try:
+        conn.execute("UPDATE events SET event_id=?, event_name=?, event_date=?, location=?, status=? WHERE id=?",
+                     (event_id, event_name, event_date, location, status, ev_db_id))
+        conn.commit()
+    except sqlite3.IntegrityError:
+        conn.close()
+        return jsonify({"ok": False, "error": "Event ID already exists"}), 400
+    conn.close()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/events/<int:ev_db_id>")
+def api_event_detail(ev_db_id):
+    conn = get_db()
+    event = row_to_dict(conn.execute("SELECT * FROM events WHERE id=?", (ev_db_id,)).fetchone())
+    if not event:
+        conn.close()
+        return jsonify({"ok": False, "error": "Event not found"}), 404
+    issued = rows_to_dicts(conn.execute("""
+        SELECT a.*, d.device_id AS device_code, d.device_name, d.qr_code, d.category, d.status AS device_status,
+               b1.branch_name AS issued_branch_name
+        FROM allocations a
+        JOIN devices d ON d.id=a.device_id
+        LEFT JOIN branches b1 ON b1.id=a.issued_branch
+        WHERE a.event_id=? AND a.allocation_status='Issued'
+        ORDER BY a.issue_date DESC, a.id DESC
+    """, (ev_db_id,)).fetchall())
+    returned = rows_to_dicts(conn.execute("""
+        SELECT a.*, d.device_id AS device_code, d.device_name, d.qr_code, d.category, d.status AS device_status,
+               b1.branch_name AS issued_branch_name, b2.branch_name AS received_branch_name
+        FROM allocations a
+        JOIN devices d ON d.id=a.device_id
+        LEFT JOIN branches b1 ON b1.id=a.issued_branch
+        LEFT JOIN branches b2 ON b2.id=a.received_branch
+        WHERE a.event_id=? AND a.allocation_status='Returned'
+        ORDER BY a.return_date DESC, a.id DESC
+    """, (ev_db_id,)).fetchall())
+    summary = {
+        "total_issued": len(issued) + len(returned),
+        "total_returned": len(returned),
+        "pending_return": len(issued),
+        "damaged": conn.execute("""SELECT COUNT(*) c FROM devices d JOIN allocations a ON a.device_id=d.id
+            WHERE a.event_id=? AND a.allocation_status='Returned' AND d.status='Damaged'""", (ev_db_id,)).fetchone()["c"],
+        "missing": conn.execute("""SELECT COUNT(*) c FROM devices d JOIN allocations a ON a.device_id=d.id
+            WHERE a.event_id=? AND d.status='Missing'""", (ev_db_id,)).fetchone()["c"],
+    }
+    conn.close()
+    return jsonify({"ok": True, "event": event, "issued": issued, "returned": returned, "summary": summary})
+
+
+# -------------------- OUTWARD SCAN API --------------------
+@app.route("/api/scan/outward", methods=["POST"])
+def api_scan_outward():
+    data = request.get_json(force=True)
+    qr_code = (data.get("qr_code") or "").strip()
+    event_db_id = data.get("event_id")
+    operator_name = (data.get("operator_name") or "Operator").strip() or "Operator"
+
+    if not qr_code:
+        return jsonify({"ok": False, "error": "QR code is required"}), 400
+    if not event_db_id:
+        return jsonify({"ok": False, "error": "Please select an event first"}), 400
+
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        event = row_to_dict(conn.execute("SELECT * FROM events WHERE id=?", (event_db_id,)).fetchone())
+        if not event:
+            conn.rollback(); conn.close()
+            return jsonify({"ok": False, "error": "Selected event not found"}), 404
+
+        device = device_with_branch(conn, qr_code=qr_code)
+        if not device:
+            conn.rollback(); conn.close()
+            return jsonify({"ok": False, "error": "Device Not Found", "code": "NOT_FOUND"}), 404
+
+        # Check active allocation
+        active = conn.execute(
+            "SELECT a.*, e.event_name, e.event_id AS event_code FROM allocations a JOIN events e ON e.id=a.event_id WHERE a.device_id=? AND a.allocation_status='Issued'",
+            (device["id"],)
+        ).fetchone()
+        if active:
+            conn.rollback(); conn.close()
+            a = dict(active)
+            return jsonify({"ok": False,
+                            "error": f"Device is already allocated to event: {a['event_name']} ({a['event_code']})",
+                            "code": "ALREADY_ALLOCATED", "assigned_event": a["event_name"]}), 409
+
+        # Status checks
+        if device["status"] in ("Under Maintenance", "Damaged", "Missing"):
+            conn.rollback(); conn.close()
+            return jsonify({"ok": False, "error": f"Cannot allocate device. Current status: {device['status']}", "code": "BAD_STATUS"}), 409
+        if device["status"] == "At Event":
+            # Should not happen without active allocation, but guard anyway
+            conn.rollback(); conn.close()
+            return jsonify({"ok": False, "error": "Device is already marked as At Event", "code": "ALREADY_ALLOCATED"}), 409
+
+        prev_status = device["status"]
+        ts = now_ts()
+        conn.execute(
+            """INSERT INTO allocations (device_id, event_id, issue_date, allocation_status, issued_branch, issued_by)
+               VALUES (?, ?, ?, 'Issued', ?, ?)""",
+            (device["id"], event_db_id, ts, device["branch_id"], operator_name)
+        )
+        conn.execute("UPDATE devices SET status='At Event', updated_at=? WHERE id=?", (ts, device["id"]))
+        conn.execute(
+            """INSERT INTO movement_history (device_id, event_id, transaction_type, previous_status, new_status, branch_id, operator_name, transaction_timestamp, remarks)
+               VALUES (?, ?, 'OUTWARD', ?, 'At Event', ?, ?, ?, ?)""",
+            (device["id"], event_db_id, prev_status, device["branch_id"], operator_name, ts, f"Issued to {event['event_name']}")
+        )
+        conn.commit()
+        updated = device_with_branch(conn, qr_code=qr_code)
+        conn.close()
+        return jsonify({"ok": True, "message": f"{updated['device_name']} ({updated['device_id']}) issued to {event['event_name']}",
+                        "device": updated, "event": event})
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        conn.close()
+        return jsonify({"ok": False, "error": f"Server error: {str(e)}"}), 500
+
+
+@app.route("/api/scan/outward/event/<int:event_db_id>")
+def api_outward_event_devices(event_db_id):
+    conn = get_db()
+    rows = rows_to_dicts(conn.execute("""
+        SELECT a.*, d.device_id AS device_code, d.device_name, d.qr_code, d.category
+        FROM allocations a JOIN devices d ON d.id=a.device_id
+        WHERE a.event_id=? AND a.allocation_status='Issued'
+        ORDER BY a.issue_date DESC, a.id DESC
+    """, (event_db_id,)).fetchall())
+    conn.close()
+    return jsonify(rows)
+
+
+# -------------------- RETURN SCAN API --------------------
+@app.route("/api/scan/return", methods=["POST"])
+def api_scan_return():
+    data = request.get_json(force=True)
+    qr_code = (data.get("qr_code") or "").strip()
+    event_db_id = data.get("event_id")
+    return_status = normalize_status(data.get("return_status") or "Available")
+    receiving_branch_id = data.get("receiving_branch_id")
+    operator_name = (data.get("operator_name") or "Operator").strip() or "Operator"
+    notes = (data.get("notes") or "").strip()
+
+    if not qr_code:
+        return jsonify({"ok": False, "error": "QR code is required"}), 400
+    if not event_db_id:
+        return jsonify({"ok": False, "error": "Please select the event for return"}), 400
+    if return_status not in ("Available", "Damaged", "Under Maintenance", "Missing"):
+        return jsonify({"ok": False, "error": "Invalid return status"}), 400
+
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        event = row_to_dict(conn.execute("SELECT * FROM events WHERE id=?", (event_db_id,)).fetchone())
+        if not event:
+            conn.rollback(); conn.close()
+            return jsonify({"ok": False, "error": "Selected event not found"}), 404
+
+        device = device_with_branch(conn, qr_code=qr_code)
+        if not device:
+            conn.rollback(); conn.close()
+            return jsonify({"ok": False, "error": "Device Not Found", "code": "NOT_FOUND"}), 404
+
+        active = conn.execute(
+            """SELECT a.*, e.event_name, e.event_id AS event_code, e.id AS event_db_id
+               FROM allocations a JOIN events e ON e.id=a.event_id
+               WHERE a.device_id=? AND a.allocation_status='Issued'""",
+            (device["id"],)
+        ).fetchone()
+
+        if not active:
+            conn.rollback(); conn.close()
+            return jsonify({"ok": False, "error": "Device Already Available / Not currently issued to any event",
+                            "code": "NOT_ALLOCATED", "device": device}), 409
+
+        active = dict(active)
+        if int(active["event_db_id"]) != int(event_db_id):
+            conn.rollback(); conn.close()
+            return jsonify({"ok": False,
+                            "error": f"Device belongs to another event: {active['event_name']} ({active['event_code']})",
+                            "code": "WRONG_EVENT", "assigned_event": active["event_name"]}), 409
+
+        if receiving_branch_id in ("", None):
+            receiving_branch_id = device["branch_id"]
+        else:
+            receiving_branch_id = int(receiving_branch_id)
+
+        ts = now_ts()
+        prev_status = device["status"]
+        conn.execute("""UPDATE allocations SET allocation_status='Returned', return_date=?, received_branch=?, received_by=?, notes=?
+                        WHERE id=?""",
+                     (ts, receiving_branch_id, operator_name, notes, active["id"]))
+        conn.execute("UPDATE devices SET status=?, branch_id=?, updated_at=? WHERE id=?",
+                     (return_status, receiving_branch_id, ts, device["id"]))
+        conn.execute(
+            """INSERT INTO movement_history (device_id, event_id, transaction_type, previous_status, new_status, branch_id, operator_name, transaction_timestamp, remarks)
+               VALUES (?, ?, 'RETURN', ?, ?, ?, ?, ?, ?)""",
+            (device["id"], event_db_id, prev_status, return_status, receiving_branch_id, operator_name, ts,
+             f"Returned from {event['event_name']}. {notes}".strip())
+        )
+        conn.commit()
+        updated = device_with_branch(conn, qr_code=qr_code)
+        conn.close()
+        return jsonify({"ok": True, "message": f"{updated['device_name']} ({updated['device_id']}) returned successfully",
+                        "device": updated, "event": event, "return_status": return_status})
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        conn.close()
+        return jsonify({"ok": False, "error": f"Server error: {str(e)}"}), 500
+
+
+@app.route("/api/scan/return/event/<int:event_db_id>")
+def api_return_event_devices(event_db_id):
+    conn = get_db()
+    returned = rows_to_dicts(conn.execute("""
+        SELECT a.*, d.device_id AS device_code, d.device_name, d.qr_code, d.category, d.status AS device_status
+        FROM allocations a JOIN devices d ON d.id=a.device_id
+        WHERE a.event_id=? AND a.allocation_status='Returned'
+        ORDER BY a.return_date DESC, a.id DESC
+    """, (event_db_id,)).fetchall())
+    pending = rows_to_dicts(conn.execute("""
+        SELECT a.*, d.device_id AS device_code, d.device_name, d.qr_code, d.category
+        FROM allocations a JOIN devices d ON d.id=a.device_id
+        WHERE a.event_id=? AND a.allocation_status='Issued'
+        ORDER BY a.issue_date DESC, a.id DESC
+    """, (event_db_id,)).fetchall())
+    conn.close()
+    return jsonify({"returned": returned, "pending": pending, "returned_count": len(returned), "pending_count": len(pending)})
+
+
+# -------------------- MOVEMENT HISTORY API --------------------
+@app.route("/api/movements")
+def api_movements():
+    conn = get_db()
+    q = (request.args.get("q") or "").strip().lower()
+    tx_type = (request.args.get("type") or "").strip()
+    event_id = (request.args.get("event_id") or "").strip()
+    device_id = (request.args.get("device_id") or "").strip()  # db id
+    sql = """
+        SELECT mh.*, d.device_id AS device_code, d.device_name, d.qr_code,
+               e.event_name, e.event_id AS event_code, b.branch_name
+        FROM movement_history mh
+        JOIN devices d ON d.id = mh.device_id
+        LEFT JOIN events e ON e.id = mh.event_id
+        LEFT JOIN branches b ON b.id = mh.branch_id
+        WHERE 1=1
+    """
+    params = []
+    if q:
+        like = f"%{q}%"
+        sql += " AND (lower(d.device_id) LIKE ? OR lower(d.device_name) LIKE ? OR lower(d.qr_code) LIKE ? OR lower(e.event_name) LIKE ? OR lower(mh.operator_name) LIKE ?)"
+        params.extend([like, like, like, like, like])
+    if tx_type:
+        sql += " AND mh.transaction_type = ?"; params.append(tx_type)
+    if event_id:
+        sql += " AND mh.event_id = ?"; params.append(event_id)
+    if device_id:
+        sql += " AND mh.device_id = ?"; params.append(device_id)
+    sql += " ORDER BY mh.id DESC LIMIT 1000"
+    rows = rows_to_dicts(conn.execute(sql, params).fetchall())
+    conn.close()
+    return jsonify(rows)
+
+
+# -------------------- EXCEL IMPORT/EXPORT --------------------
+def read_uploaded_excel(file_storage):
+    filename = secure_filename(file_storage.filename or "")
+    if not filename:
+        raise ValueError("No file selected")
+    ext = os.path.splitext(filename)[1].lower()
+    if ext not in (".xlsx", ".xls"):
+        raise ValueError("Only Excel files (.xlsx, .xls) are supported")
+    path = os.path.join(app.config["UPLOAD_FOLDER"], f"{datetime.now().strftime('%Y%m%d%H%M%S')}_{filename}")
+    file_storage.save(path)
+    df = pd.read_excel(path)
+    df.columns = [str(c).strip() for c in df.columns]
+    return df
+
+
+@app.route("/api/import/devices", methods=["POST"])
+def import_devices():
+    if "file" not in request.files:
+        return jsonify({"ok": False, "error": "No file uploaded"}), 400
+    try:
+        df = read_uploaded_excel(request.files["file"])
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+
+    required = ["Device ID", "Device Name", "Category", "QR Code Number", "Branch", "Status"]
+    missing = [c for c in required if c not in df.columns]
+    if missing:
+        return jsonify({"ok": False, "error": f"Missing columns: {', '.join(missing)}. Expected: {', '.join(required)}"}), 400
+
+    conn = get_db()
+    success = 0
+    failed = 0
+    errors = []
+    for idx, row in df.iterrows():
+        row_num = idx + 2
+        device_id = str(row.get("Device ID", "")).strip()
+        device_name = str(row.get("Device Name", "")).strip()
+        category = str(row.get("Category", "")).strip()
+        qr_code = str(row.get("QR Code Number", "")).strip()
+        branch_name = str(row.get("Branch", "")).strip()
+        status = normalize_status(row.get("Status", "Available"))
+
+        if device_id.lower() == "nan": device_id = ""
+        if device_name.lower() == "nan": device_name = ""
+        if category.lower() == "nan": category = ""
+        if qr_code.lower() == "nan": qr_code = ""
+        if branch_name.lower() == "nan": branch_name = ""
+
+        if not device_id or not device_name or not qr_code:
+            failed += 1
+            errors.append(f"Row {row_num}: Device ID, Device Name and QR Code Number are required")
+            continue
+        if status not in ALLOWED_STATUSES:
+            failed += 1
+            errors.append(f"Row {row_num}: Invalid status '{status}'")
+            continue
+        try:
+            branch_id = get_or_create_branch(conn, branch_name or "Main Office")
+            conn.execute("""INSERT INTO devices (device_id, device_name, category, qr_code, branch_id, status, created_at, updated_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                         (device_id, device_name, category, qr_code, branch_id, status, now_ts(), now_ts()))
+            conn.commit()
+            success += 1
+        except sqlite3.IntegrityError as e:
+            conn.rollback()
+            failed += 1
+            msg = "Duplicate Device ID or QR Code"
+            em = str(e).lower()
+            if "qr_code" in em: msg = "Duplicate QR Code"
+            if "device_id" in em: msg = "Duplicate Device ID"
+            errors.append(f"Row {row_num} ({device_id}): {msg}")
+    conn.close()
+    return jsonify({"ok": True, "success": success, "failed": failed, "errors": errors[:50]})
+
+
+@app.route("/api/import/events", methods=["POST"])
+def import_events():
+    if "file" not in request.files:
+        return jsonify({"ok": False, "error": "No file uploaded"}), 400
+    try:
+        df = read_uploaded_excel(request.files["file"])
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+
+    required = ["Event ID", "Event Name", "Event Date", "Location", "Status"]
+    missing = [c for c in required if c not in df.columns]
+    if missing:
+        return jsonify({"ok": False, "error": f"Missing columns: {', '.join(missing)}. Expected: {', '.join(required)}"}), 400
+
+    conn = get_db()
+    success = 0
+    failed = 0
+    errors = []
+    for idx, row in df.iterrows():
+        row_num = idx + 2
+        event_id = str(row.get("Event ID", "")).strip()
+        event_name = str(row.get("Event Name", "")).strip()
+        event_date = parse_date(row.get("Event Date"))
+        location = str(row.get("Location", "")).strip()
+        status = str(row.get("Status", "Upcoming")).strip() or "Upcoming"
+        if event_id.lower() == "nan": event_id = ""
+        if event_name.lower() == "nan": event_name = ""
+        if location.lower() == "nan": location = ""
+        if not event_id or not event_name:
+            failed += 1
+            errors.append(f"Row {row_num}: Event ID and Event Name are required")
+            continue
+        try:
+            conn.execute("""INSERT INTO events (event_id, event_name, event_date, location, status, created_at)
+                            VALUES (?, ?, ?, ?, ?, ?)""",
+                         (event_id, event_name, event_date, location, status, now_ts()))
+            conn.commit()
+            success += 1
+        except sqlite3.IntegrityError:
+            conn.rollback()
+            failed += 1
+            errors.append(f"Row {row_num} ({event_id}): Duplicate Event ID")
+    conn.close()
+    return jsonify({"ok": True, "success": success, "failed": failed, "errors": errors[:50]})
+
+
+def export_excel(df, filename):
+    path = os.path.join(app.config["EXPORT_FOLDER"], filename)
+    df.to_excel(path, index=False)
+    return send_file(path, as_attachment=True, download_name=filename)
+
+
+@app.route("/api/export/devices")
+def export_devices():
+    conn = get_db()
+    status = (request.args.get("status") or "").strip()
+    sql = """SELECT d.device_id AS 'Device ID', d.device_name AS 'Device Name', d.category AS 'Category',
+                    d.qr_code AS 'QR Code Number', b.branch_name AS 'Branch', d.status AS 'Status',
+                    d.updated_at AS 'Last Updated'
+             FROM devices d LEFT JOIN branches b ON b.id=d.branch_id"""
+    params = []
+    if status:
+        sql += " WHERE d.status=?"; params.append(status)
+    sql += " ORDER BY d.device_id"
+    df = pd.read_sql_query(sql, conn, params=params)
+    conn.close()
+    name = f"devices_{status.lower().replace(' ','_')+'_' if status else ''}{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+    return export_excel(df, name)
+
+
+@app.route("/api/export/events-allocations")
+def export_events_allocations():
+    conn = get_db()
+    df = pd.read_sql_query("""
+        SELECT e.event_id AS 'Event ID', e.event_name AS 'Event Name', e.event_date AS 'Event Date',
+               e.location AS 'Location', e.status AS 'Event Status',
+               d.device_id AS 'Device ID', d.device_name AS 'Device Name', d.qr_code AS 'QR Code',
+               a.allocation_status AS 'Allocation Status', a.issue_date AS 'Issue Date', a.return_date AS 'Return Date'
+        FROM events e
+        LEFT JOIN allocations a ON a.event_id=e.id
+        LEFT JOIN devices d ON d.id=a.device_id
+        ORDER BY e.event_date DESC, e.event_name, a.issue_date DESC
+    """, conn)
+    conn.close()
+    return export_excel(df, f"event_allocations_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx")
+
+
+@app.route("/api/export/pending-returns")
+def export_pending_returns():
+    conn = get_db()
+    df = pd.read_sql_query("""
+        SELECT e.event_id AS 'Event ID', e.event_name AS 'Event Name', e.event_date AS 'Event Date',
+               d.device_id AS 'Device ID', d.device_name AS 'Device Name', d.qr_code AS 'QR Code',
+               d.category AS 'Category', b.branch_name AS 'Issued Branch', a.issue_date AS 'Issue Date'
+        FROM allocations a
+        JOIN events e ON e.id=a.event_id
+        JOIN devices d ON d.id=a.device_id
+        LEFT JOIN branches b ON b.id=a.issued_branch
+        WHERE a.allocation_status='Issued'
+        ORDER BY e.event_name, a.issue_date
+    """, conn)
+    conn.close()
+    return export_excel(df, f"pending_returns_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx")
+
+
+@app.route("/api/export/movements")
+def export_movements():
+    conn = get_db()
+    df = pd.read_sql_query("""
+        SELECT mh.id AS 'Transaction ID', d.device_id AS 'Device ID', d.device_name AS 'Device Name',
+               d.qr_code AS 'QR Code', e.event_id AS 'Event ID', e.event_name AS 'Event Name',
+               mh.transaction_type AS 'Transaction Type', mh.previous_status AS 'Previous Status',
+               mh.new_status AS 'New Status', b.branch_name AS 'Branch', mh.operator_name AS 'Operator',
+               mh.transaction_timestamp AS 'Timestamp', mh.remarks AS 'Remarks'
+        FROM movement_history mh
+        JOIN devices d ON d.id=mh.device_id
+        LEFT JOIN events e ON e.id=mh.event_id
+        LEFT JOIN branches b ON b.id=mh.branch_id
+        ORDER BY mh.id DESC
+    """, conn)
+    conn.close()
+    return export_excel(df, f"movement_history_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx")
+
+
+@app.route("/api/export/branch-inventory")
+def export_branch_inventory():
+    conn = get_db()
+    df = pd.read_sql_query("""
+        SELECT b.branch_name AS 'Branch', b.location AS 'Location',
+               d.device_id AS 'Device ID', d.device_name AS 'Device Name', d.category AS 'Category',
+               d.qr_code AS 'QR Code', d.status AS 'Status'
+        FROM branches b
+        LEFT JOIN devices d ON d.branch_id=b.id
+        ORDER BY b.branch_name, d.device_name
+    """, conn)
+    conn.close()
+    return export_excel(df, f"branch_inventory_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx")
+
+
+@app.route("/api/export/event-report/<int:event_db_id>")
+def export_event_report(event_db_id):
+    conn = get_db()
+    df = pd.read_sql_query("""
+        SELECT e.event_id AS 'Event ID', e.event_name AS 'Event Name', d.device_id AS 'Device ID',
+               d.device_name AS 'Device Name', d.qr_code AS 'QR Code',
+               a.allocation_status AS 'Allocation Status', a.issue_date AS 'Issue Date', a.return_date AS 'Return Date',
+               b1.branch_name AS 'Issued Branch', b2.branch_name AS 'Received Branch', d.status AS 'Current Device Status'
+        FROM allocations a
+        JOIN events e ON e.id=a.event_id
+        JOIN devices d ON d.id=a.device_id
+        LEFT JOIN branches b1 ON b1.id=a.issued_branch
+        LEFT JOIN branches b2 ON b2.id=a.received_branch
+        WHERE a.event_id=?
+        ORDER BY a.allocation_status, a.issue_date
+    """, conn, params=(event_db_id,))
+    conn.close()
+    return export_excel(df, f"event_report_{event_db_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx")
+
+
+@app.route("/api/template/devices")
+def template_devices():
+    df = pd.DataFrame([
+        {"Device ID": "DEV001", "Device Name": "Ubidium", "Category": "Timing Device", "QR Code Number": "QR001", "Branch": "Area A", "Status": "Available"},
+        {"Device ID": "DEV002", "Device Name": "Decoder", "Category": "Timing Device", "QR Code Number": "QR002", "Branch": "Area A", "Status": "Available"},
+        {"Device ID": "DEV003", "Device Name": "Track Box", "Category": "Timing Device", "QR Code Number": "QR003", "Branch": "Area A", "Status": "Available"},
+    ])
+    return export_excel(df, "device_import_template.xlsx")
+
+
+@app.route("/api/template/events")
+def template_events():
+    df = pd.DataFrame([
+        {"Event ID": "EVT001", "Event Name": "E-City Run 2027", "Event Date": "15-01-2027", "Location": "Bengaluru", "Status": "Upcoming"},
+        {"Event ID": "EVT002", "Event Name": "Marathon Event", "Event Date": "20-02-2027", "Location": "Chennai", "Status": "Upcoming"},
+    ])
+    return export_excel(df, "event_import_template.xlsx")
+
+
+# -------------------- INIT & RUN --------------------
+# Ensure DB exists when running via `python app.py` or other runners.
+init_db()
+
+if __name__ == "__main__":
+    # Bind to 0.0.0.0 for LAN/mobile access.
+    # Mobile browsers require a secure context (HTTPS) for camera access.
+    # Options:
+    #   1) Place cert.pem and key.pem in this folder (recommended for LAN testing)
+    #   2) Run with: python app.py --https   (uses adhoc self-signed cert; requires pyopenssl)
+    import sys
+    use_https = "--https" in sys.argv
+    ssl_ctx = None
+    cert_path = os.path.join(BASE_DIR, "cert.pem")
+    key_path = os.path.join(BASE_DIR, "key.pem")
+    if os.path.exists(cert_path) and os.path.exists(key_path):
+        ssl_ctx = (cert_path, key_path)
+        print("Starting with HTTPS using cert.pem/key.pem")
+    elif use_https:
+        ssl_ctx = "adhoc"
+        print("Starting with HTTPS (adhoc self-signed certificate)")
+    else:
+        print("Starting in HTTP mode. For mobile camera scanning, use HTTPS (see README).")
+    print("Local URL: http://127.0.0.1:5000" + (" (or https)" if ssl_ctx else ""))
+    app.run(host="0.0.0.0", port=5000, debug=True, ssl_context=ssl_ctx)

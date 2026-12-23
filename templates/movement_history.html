@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% block title %}Movement History - NovaRace{% endblock %}
+{% block page_title %}Movement History{% endblock %}
+{% block page_subtitle %}Permanent audit log of all outward and return transactions{% endblock %}
+
+{% block content %}
+<div class="panel">
+  <div class="panel-header">
+    <div>
+      <h3 class="panel-title"><i class="bi bi-clock-history"></i> Device Movement Log</h3>
+      <p class="panel-subtitle">Every scan transaction is recorded and never deleted</p>
+    </div>
+    <div class="page-actions">
+      <button class="btn btn-nr-outline btn-sm-nr" onclick="exportMovements()"><i class="bi bi-file-earmark-excel me-1"></i>Export Excel</button>
+      <button class="btn btn-nr-outline btn-sm-nr" onclick="loadMovements()"><i class="bi bi-arrow-clockwise me-1"></i>Refresh</button>
+    </div>
+  </div>
+  <div class="panel-body">
+    <div class="filters-bar mb-3">
+      <div class="filter-group search">
+        <label class="form-label">Search</label>
+        <input type="text" class="form-control" id="searchInput" placeholder="Device ID/name/QR, event, operator...">
+      </div>
+      <div class="filter-group">
+        <label class="form-label">Transaction Type</label>
+        <select class="form-select" id="typeFilter">
+          <option value="">All Types</option>
+          <option value="OUTWARD">Outward (Issue)</option>
+          <option value="RETURN">Return</option>
+        </select>
+      </div>
+      <div class="filter-group">
+        <label class="form-label">Event</label>
+        <select class="form-select" id="eventFilter">
+          <option value="">All Events</option>
+        </select>
+      </div>
+      <div class="filter-group" style="flex:0 0 auto; min-width:auto;">
+        <label class="form-label d-block">&nbsp;</label>
+        <button class="btn btn-nr-outline" onclick="resetFilters()">Reset</button>
+      </div>
+    </div>
+
+    <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+      <div class="muted" id="moveCount">0 transactions</div>
+    </div>
+
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Txn ID</th>
+            <th>Timestamp</th>
+            <th>Type</th>
+            <th>Device ID</th>
+            <th>Device Name</th>
+            <th>QR Code</th>
+            <th>Event</th>
+            <th>Previous Status</th>
+            <th>New Status</th>
+            <th>Branch</th>
+            <th>Operator</th>
+            <th>Remarks</th>
+          </tr>
+        </thead>
+        <tbody id="movementsBody">
+          <tr class="empty-row"><td colspan="12">Loading movement history...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadEventFilter() {
+  const events = await apiFetch('/api/events/list');
+  const sel = document.getElementById('eventFilter');
+  const current = sel.value;
+  sel.innerHTML = '<option value="">All Events</option>' + events.map(e => `<option value="${e.id}">${escapeHtml(e.event_name)} (${escapeHtml(e.event_id)})</option>`).join('');
+  sel.value = current;
+}
+
+async function loadMovements() {
+  const q = document.getElementById('searchInput').value.trim();
+  const type = document.getElementById('typeFilter').value;
+  const eventId = document.getElementById('eventFilter').value;
+  const params = new URLSearchParams();
+  if (q) params.set('q', q);
+  if (type) params.set('type', type);
+  if (eventId) params.set('event_id', eventId);
+  const rows = await apiFetch('/api/movements?' + params.toString());
+  renderMovements(rows);
+}
+
+function renderMovements(rows) {
+  document.getElementById('moveCount').textContent = `${rows.length} transaction${rows.length === 1 ? '' : 's'}`;
+  const tbody = document.getElementById('movementsBody');
+  if (!rows.length) {
+    tbody.innerHTML = '<tr class="empty-row"><td colspan="12">No movement records found.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map(r => `
+    <tr>
+      <td class="fw-700">#${r.id}</td>
+      <td>${fmtDateTime(r.transaction_timestamp)}</td>
+      <td>${statusBadge(r.transaction_type === 'OUTWARD' ? 'Issued' : 'Returned')}</td>
+      <td>${escapeHtml(r.device_code || '')}</td>
+      <td>${escapeHtml(r.device_name || '')}</td>
+      <td><code class="inline">${escapeHtml(r.qr_code || '')}</code></td>
+      <td>${escapeHtml(r.event_name || '-')}</td>
+      <td>${escapeHtml(r.previous_status || '-')}</td>
+      <td class="fw-700">${escapeHtml(r.new_status || '-')}</td>
+      <td>${escapeHtml(r.branch_name || '-')}</td>
+      <td>${escapeHtml(r.operator_name || '-')}</td>
+      <td style="white-space:normal; min-width:180px;">${escapeHtml(r.remarks || '-')}</td>
+    </tr>
+  `).join('');
+}
+
+function exportMovements() {
+  window.location.href = '/api/export/movements';
+}
+
+function resetFilters() {
+  document.getElementById('searchInput').value = '';
+  document.getElementById('typeFilter').value = '';
+  document.getElementById('eventFilter').value = '';
+  loadMovements();
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
+  try {
+    await loadEventFilter();
+    await loadMovements();
+  } catch (e) {
+    showToast('Failed to load movement history: ' + e.message, 'error');
+  }
+  document.getElementById('searchInput').addEventListener('input', debounce(loadMovements, 300));
+  document.getElementById('typeFilter').addEventListener('change', loadMovements);
+  document.getElementById('eventFilter').addEventListener('change', loadMovements);
+});
+</script>
+{% endblock %}

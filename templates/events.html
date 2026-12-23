@@ -1,0 +1,261 @@
+{% extends "base.html" %}
+{% block title %}Event Management - NovaRace{% endblock %}
+{% block page_title %}Event Management{% endblock %}
+{% block page_subtitle %}Create events, import from Excel, and manage allocations{% endblock %}
+
+{% block content %}
+<div class="panel section-gap">
+  <div class="panel-header">
+    <div>
+      <h3 class="panel-title"><i class="bi bi-calendar-event-fill"></i> Events</h3>
+      <p class="panel-subtitle">Plan events and track equipment allocation per event</p>
+    </div>
+    <div class="page-actions">
+      <a class="btn btn-nr-outline btn-sm-nr" href="/api/template/events"><i class="bi bi-download me-1"></i>Sample Template</a>
+      <button class="btn btn-nr-primary btn-sm-nr" onclick="openEventModal()"><i class="bi bi-plus-lg me-1"></i>Add Event</button>
+    </div>
+  </div>
+  <div class="panel-body">
+    <!-- Import -->
+    <div class="row g-3 align-items-end mb-4">
+      <div class="col-md-7 col-lg-6">
+        <label class="form-label">Import Events from Excel (.xlsx)</label>
+        <div class="d-flex gap-2 flex-wrap">
+          <input type="file" class="form-control" id="importFile" accept=".xlsx,.xls">
+          <button class="btn btn-nr-dark" id="importBtn" onclick="importEvents()"><i class="bi bi-upload me-1"></i>Import</button>
+        </div>
+        <div class="form-text">Required columns: Event ID, Event Name, Event Date, Location, Status</div>
+      </div>
+      <div class="col-md-5 col-lg-6">
+        <div class="import-result" id="importResult"></div>
+      </div>
+    </div>
+
+    <div class="filters-bar mb-3">
+      <div class="filter-group search">
+        <label class="form-label">Search</label>
+        <input type="text" class="form-control" id="searchInput" placeholder="Search by Event ID, name, location...">
+      </div>
+      <div class="filter-group">
+        <label class="form-label">Status</label>
+        <select class="form-select" id="statusFilter">
+          <option value="">All Statuses</option>
+          <option>Upcoming</option>
+          <option>Ongoing</option>
+          <option>Completed</option>
+        </select>
+      </div>
+      <div class="filter-group" style="flex:0 0 auto; min-width:auto;">
+        <label class="form-label d-block">&nbsp;</label>
+        <button class="btn btn-nr-outline" onclick="resetFilters()">Reset</button>
+      </div>
+    </div>
+
+    <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+      <div class="muted" id="eventCount">0 events</div>
+    </div>
+
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Event ID</th>
+            <th>Event Name</th>
+            <th>Date</th>
+            <th>Location</th>
+            <th>Status</th>
+            <th>Issued</th>
+            <th>Returned</th>
+            <th>Pending</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="eventsBody">
+          <tr class="empty-row"><td colspan="9">Loading events...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Event Modal -->
+<div class="modal fade" id="eventModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="eventModalTitle">Add Event</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="eventDbId">
+        <div class="row g-3">
+          <div class="col-md-6">
+            <label class="form-label">Event ID <span class="text-danger">*</span></label>
+            <input type="text" class="form-control" id="eventId" placeholder="e.g. EVT001">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label">Event Name <span class="text-danger">*</span></label>
+            <input type="text" class="form-control" id="eventName" placeholder="e.g. E-City Run 2027">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label">Event Date</label>
+            <input type="date" class="form-control" id="eventDate">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label">Location</label>
+            <input type="text" class="form-control" id="eventLocation" placeholder="e.g. Bengaluru">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label">Status</label>
+            <select class="form-select" id="eventStatus">
+              <option>Upcoming</option>
+              <option>Ongoing</option>
+              <option>Completed</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-nr-outline" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-nr-primary" id="saveEventBtn" onclick="saveEvent()">Save Event</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let allEvents = [];
+
+async function loadEvents() {
+  const q = document.getElementById('searchInput').value.trim();
+  const status = document.getElementById('statusFilter').value;
+  const params = new URLSearchParams();
+  if (q) params.set('q', q);
+  if (status) params.set('status', status);
+  const rows = await apiFetch('/api/events?' + params.toString());
+  allEvents = rows;
+  renderEvents(rows);
+}
+
+function renderEvents(rows) {
+  const tbody = document.getElementById('eventsBody');
+  document.getElementById('eventCount').textContent = `${rows.length} event${rows.length === 1 ? '' : 's'}`;
+  if (!rows.length) {
+    tbody.innerHTML = '<tr class="empty-row"><td colspan="9">No events found. Add an event or import from Excel.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map(e => {
+    const pending = Math.max(0, (e.issued_count || 0));
+    return `
+    <tr>
+      <td class="fw-700">${escapeHtml(e.event_id)}</td>
+      <td>
+        <div class="fw-700">${escapeHtml(e.event_name)}</div>
+        <div class="muted" style="font-size:12px;">${escapeHtml(e.location || '')}</div>
+      </td>
+      <td>${fmtDate(e.event_date)}</td>
+      <td>${escapeHtml(e.location || '-')}</td>
+      <td>${statusBadge(e.status)}</td>
+      <td><span class="fw-700">${(e.issued_count || 0) + (e.returned_count || 0)}</span></td>
+      <td>${e.returned_count || 0}</td>
+      <td>${pending > 0 ? `<span class="badge-status at-event">${pending}</span>` : '<span class="muted">0</span>'}</td>
+      <td>
+        <div class="table-actions">
+          <a class="btn-table" href="/event-tracking?event_id=${e.id}" title="Track"><i class="bi bi-geo-alt"></i></a>
+          <a class="btn-table" href="/outward-scan?event_id=${e.id}" title="Outward Scan"><i class="bi bi-qr-code-scan"></i></a>
+          <button class="btn-table" onclick="editEvent(${e.id})" title="Edit"><i class="bi bi-pencil"></i></button>
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+function openEventModal(event) {
+  document.getElementById('eventModalTitle').textContent = event ? 'Edit Event' : 'Add Event';
+  document.getElementById('eventDbId').value = event ? event.id : '';
+  document.getElementById('eventId').value = event ? event.event_id : '';
+  document.getElementById('eventName').value = event ? event.event_name : '';
+  document.getElementById('eventDate').value = event ? (event.event_date || '') : '';
+  document.getElementById('eventLocation').value = event ? (event.location || '') : '';
+  document.getElementById('eventStatus').value = event ? (event.status || 'Upcoming') : 'Upcoming';
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('eventModal')).show();
+}
+
+function editEvent(id) {
+  const e = allEvents.find(x => x.id === id);
+  if (e) openEventModal(e);
+}
+
+async function saveEvent() {
+  const id = document.getElementById('eventDbId').value;
+  const payload = {
+    event_id: document.getElementById('eventId').value.trim(),
+    event_name: document.getElementById('eventName').value.trim(),
+    event_date: document.getElementById('eventDate').value,
+    location: document.getElementById('eventLocation').value.trim(),
+    status: document.getElementById('eventStatus').value
+  };
+  const btn = document.getElementById('saveEventBtn');
+  try {
+    setLoading(btn, true, 'Saving...');
+    if (id) {
+      await apiFetch('/api/events/' + id, { method: 'PUT', body: payload });
+      showToast('Event updated successfully');
+    } else {
+      await apiFetch('/api/events', { method: 'POST', body: payload });
+      showToast('Event created successfully');
+    }
+    bootstrap.Modal.getInstance(document.getElementById('eventModal')).hide();
+    await loadEvents();
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    setLoading(btn, false);
+  }
+}
+
+async function importEvents() {
+  const fileInput = document.getElementById('importFile');
+  const result = document.getElementById('importResult');
+  if (!fileInput.files.length) { showToast('Please select an Excel file', 'warning'); return; }
+  const btn = document.getElementById('importBtn');
+  const fd = new FormData();
+  fd.append('file', fileInput.files[0]);
+  try {
+    setLoading(btn, true, 'Importing...');
+    const res = await fetch('/api/import/events', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Import failed');
+    result.className = 'import-result show';
+    const errHtml = (data.errors && data.errors.length) ? `<div class="mt-2 small"><strong>Errors:</strong><ul class="mb-0 mt-1">${data.errors.map(e => `<li>${escapeHtml(e)}</li>`).join('')}</ul></div>` : '';
+    result.innerHTML = `
+      <div class="alert ${data.failed ? 'alert-warning' : 'alert-success'} mb-0">
+        <div class="fw-700 mb-1">Import complete</div>
+        <div>Successful: <strong>${data.success}</strong> &nbsp;|&nbsp; Failed: <strong>${data.failed}</strong></div>
+        ${errHtml}
+      </div>`;
+    showToast(`Import finished: ${data.success} successful, ${data.failed} failed`, data.failed ? 'warning' : 'success');
+    fileInput.value = '';
+    await loadEvents();
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    setLoading(btn, false);
+  }
+}
+
+function resetFilters() {
+  document.getElementById('searchInput').value = '';
+  document.getElementById('statusFilter').value = '';
+  loadEvents();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  loadEvents().catch(e => { console.error(e); showToast('Failed to load events: ' + e.message, 'error'); });
+  document.getElementById('searchInput').addEventListener('input', debounce(loadEvents, 300));
+  document.getElementById('statusFilter').addEventListener('change', loadEvents);
+});
+</script>
+{% endblock %}
