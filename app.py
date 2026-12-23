@@ -1,4 +1,5 @@
 import os
+import re
 import sqlite3
 from datetime import datetime
 from flask import Flask, render_template, request, jsonify, send_file
@@ -317,6 +318,56 @@ def api_devices_meta():
     return jsonify({"categories": categories, "statuses": ["Available", "At Event", "Reserved", "Under Maintenance", "Damaged", "Missing"]})
 
 
+# Short prefixes used when auto-generating unique Device IDs by device type/name.
+# Add more entries here for your equipment types; unknown names fall back to 3 letters.
+DEVICE_PREFIXES = {
+    "ubidium": "UBD",
+    "decoder": "DEC",
+    "track box": "TBX",
+    "trackbox": "TBX",
+    "trackbox sensor": "TBS",
+    "gps": "GPS",
+    "tag": "TAG",
+    "watch": "WCH",
+    "bib": "BIB",
+    "scanner": "SCN",
+    "tablet": "TBL",
+    "timing device": "TMD",
+}
+
+
+def device_prefix(device_name, category=""):
+    key = (device_name or "").strip().lower()
+    if key in DEVICE_PREFIXES:
+        return DEVICE_PREFIXES[key]
+    cat = (category or "").strip().lower()
+    if cat in DEVICE_PREFIXES:
+        return DEVICE_PREFIXES[cat]
+    words = re.findall(r"[A-Za-z0-9]+", key or cat)
+    if not words:
+        return "DEV"
+    prefix = "".join(words).upper()[:3]
+    return prefix or "DEV"
+
+
+def generate_device_id(conn, device_name, category=""):
+    """Return the next unique sequential Device ID for this device type (e.g. UBD1, UBD2)."""
+    prefix = device_prefix(device_name, category)
+    used = set()
+    max_num = 0
+    pattern = re.compile(r"^" + re.escape(prefix) + r"(\d+)$", re.IGNORECASE)
+    for row in conn.execute("SELECT device_id FROM devices").fetchall():
+        did = (row["device_id"] or "").strip()
+        used.add(did)
+        m = pattern.match(did)
+        if m:
+            max_num = max(max_num, int(m.group(1)))
+    num = max_num + 1
+    while f"{prefix}{num}" in used:
+        num += 1
+    return f"{prefix}{num}"
+
+
 def generate_qr_code(conn, device_id, exclude_device_id=None):
     """Generate a unique QR Code string from the Device ID."""
     base = f"NR-{device_id}"
@@ -334,6 +385,20 @@ def generate_qr_code(conn, device_id, exclude_device_id=None):
         suffix += 1
 
 
+@app.route("/api/devices/next-id")
+def api_devices_next_id():
+    """Preview the next auto-generated Device ID and QR code for a device type."""
+    device_name = (request.args.get("device_name") or request.args.get("name") or "").strip()
+    category = (request.args.get("category") or "").strip()
+    if not device_name and not category:
+        return jsonify({"ok": False, "error": "Device name or category is required"}), 400
+    conn = get_db()
+    device_id = generate_device_id(conn, device_name, category)
+    qr_code = generate_qr_code(conn, device_id)
+    conn.close()
+    return jsonify({"ok": True, "device_id": device_id, "qr_code": qr_code})
+
+
 @app.route("/api/devices", methods=["POST"])
 def api_devices_create():
     data = request.get_json(force=True)
@@ -343,48 +408,41 @@ def api_devices_create():
     qr_code = (data.get("qr_code") or "").strip()
     branch_id = data.get("branch_id")
     status = normalize_status(data.get("status") or "Available")
-    if not device_id or not device_name:
-        return jsonify({"ok": False, "error": "Device ID and Device Name are required"}), 400
+    if not device_name:
+        return jsonify({"ok": False, "error": "Device Name is required"}), 400
     if status not in ALLOWED_STATUSES:
         return jsonify({"ok": False, "error": f"Invalid status: {status}"}), 400
+    auto_id = (not device_id) or (device_id.upper() == "AUTO")
+    auto_qr = not qr_code
     conn = get_db()
-    auto_generated = not qr_code
     try:
+        # Serialize ID/QR generation so concurrent adds never get the same number.
+        conn.execute("BEGIN IMMEDIATE")
         if branch_id in ("", None):
             row = conn.execute("SELECT id FROM branches ORDER BY id LIMIT 1").fetchone()
             branch_id = row["id"] if row else None
-        if auto_generated:
+        if auto_id:
+            device_id = generate_device_id(conn, device_name, category)
+        if auto_qr:
             qr_code = generate_qr_code(conn, device_id)
         conn.execute("""INSERT INTO devices (device_id, device_name, category, qr_code, branch_id, status, created_at, updated_at)
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                      (device_id, device_name, category, qr_code, branch_id, status, now_ts(), now_ts()))
-        conn.commit()
         new_id = conn.execute("SELECT id FROM devices WHERE device_id=?", (device_id,)).fetchone()["id"]
+        conn.commit()
     except sqlite3.IntegrityError as e:
         conn.rollback()
         em = str(e).lower()
-        if auto_generated and "qr_code" in em:
-            # Rare race: another request took the generated QR; retry once with a fresh code.
-            try:
-                qr_code = generate_qr_code(conn, device_id)
-                conn.execute("""INSERT INTO devices (device_id, device_name, category, qr_code, branch_id, status, created_at, updated_at)
-                                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                             (device_id, device_name, category, qr_code, branch_id, status, now_ts(), now_ts()))
-                conn.commit()
-                new_id = conn.execute("SELECT id FROM devices WHERE device_id=?", (device_id,)).fetchone()["id"]
-            except sqlite3.IntegrityError as e2:
-                conn.close()
-                msg = "QR Code already exists"
-                if "device_id" in str(e2).lower(): msg = "Device ID already exists"
-                return jsonify({"ok": False, "error": msg}), 400
-        else:
-            conn.close()
-            msg = "Duplicate Device ID or QR Code"
-            if "qr_code" in em: msg = "QR Code already exists"
-            if "device_id" in em: msg = "Device ID already exists"
-            return jsonify({"ok": False, "error": msg}), 400
-    conn.close()
-    return jsonify({"ok": True, "id": new_id, "device_id": device_id, "qr_code": qr_code, "auto_generated": auto_generated})
+        msg = "Duplicate Device ID or QR Code"
+        if "qr_code" in em: msg = "QR Code already exists"
+        if "device_id" in em: msg = "Device ID already exists"
+        return jsonify({"ok": False, "error": msg}), 400
+    finally:
+        conn.close()
+    return jsonify({
+        "ok": True, "id": new_id, "device_id": device_id, "qr_code": qr_code,
+        "auto_generated_id": auto_id, "auto_generated_qr": auto_qr
+    })
 
 
 @app.route("/api/devices/<int:dev_db_id>", methods=["PUT"])

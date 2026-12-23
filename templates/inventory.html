@@ -106,12 +106,16 @@
         <input type="hidden" id="deviceDbId">
         <div class="row g-3">
           <div class="col-md-6">
-            <label class="form-label">Device ID <span class="text-danger">*</span></label>
-            <input type="text" class="form-control" id="deviceId" placeholder="e.g. DEV001">
+            <label class="form-label">Device Type / Name <span class="text-danger">*</span></label>
+            <input type="text" class="form-control" id="deviceName" list="deviceTypeOptions" placeholder="e.g. Ubidium">
+            <datalist id="deviceTypeOptions">
+              <option value="Ubidium"><option value="Decoder"><option value="Track Box">
+            </datalist>
+            <div class="form-text" id="deviceNameHint">e.g. Ubidium → UBD1, UBD2, UBD3...</div>
           </div>
           <div class="col-md-6">
-            <label class="form-label">Device Name <span class="text-danger">*</span></label>
-            <input type="text" class="form-control" id="deviceName" placeholder="e.g. Ubidium">
+            <label class="form-label">Device ID <span class="badge bg-success">Auto-Generated</span></label>
+            <input type="text" class="form-control" id="deviceId" placeholder="Auto-generated (e.g. UBD1)" readonly>
           </div>
           <div class="col-md-6">
             <label class="form-label">Category</label>
@@ -120,7 +124,7 @@
           <div class="col-md-6">
             <label class="form-label">QR Code Number <span class="badge bg-success">Auto-Generated</span></label>
             <input type="text" class="form-control" id="deviceQr" placeholder="Auto-generated from Device ID" readonly>
-            <div class="form-text" id="deviceQrHint">Generated automatically by the app when you save.</div>
+            <div class="form-text" id="deviceQrHint">Generated automatically from the Device ID (e.g. NR-UBD1).</div>
           </div>
           <div class="col-md-6">
             <label class="form-label">Branch</label>
@@ -178,6 +182,8 @@
 let allDevices = [];
 let branches = [];
 let currentQrDevice = null;
+let nextIdSeq = 0;
+let nextIdTimer = null;
 
 async function loadBranches() {
   branches = await apiFetch('/api/branches');
@@ -208,6 +214,14 @@ async function loadDevices() {
   const rows = await apiFetch('/api/devices?' + params.toString());
   allDevices = rows;
   renderDevices(rows);
+  updateDeviceTypeOptions();
+}
+
+function updateDeviceTypeOptions() {
+  const dl = document.getElementById('deviceTypeOptions');
+  const base = ['Ubidium', 'Decoder', 'Track Box'];
+  const names = [...new Set([...base, ...allDevices.map(d => (d.device_name || '').trim()).filter(Boolean)])];
+  dl.innerHTML = names.map(n => `<option value="${escapeHtml(n)}"></option>`).join('');
 }
 
 function renderDevices(rows) {
@@ -240,7 +254,9 @@ function renderDevices(rows) {
 function openDeviceModal(device) {
   document.getElementById('deviceModalTitle').textContent = device ? 'Edit Device' : 'Add Device';
   document.getElementById('deviceDbId').value = device ? device.id : '';
-  document.getElementById('deviceId').value = device ? device.device_id : '';
+  const idInput = document.getElementById('deviceId');
+  idInput.value = device ? device.device_id : '';
+  idInput.readOnly = !device;
   document.getElementById('deviceName').value = device ? device.device_name : '';
   document.getElementById('deviceCategory').value = device ? (device.category || '') : '';
   const qrInput = document.getElementById('deviceQr');
@@ -248,19 +264,42 @@ function openDeviceModal(device) {
   qrInput.readOnly = !device;
   document.getElementById('deviceQrHint').textContent = device
     ? 'Leave blank to auto-generate a new QR code from the Device ID.'
-    : 'Generated automatically from the Device ID when you save.';
+    : 'Generated automatically from the Device ID (e.g. NR-UBD1).';
   document.getElementById('deviceBranch').value = device ? (device.branch_id || '') : (branches[0]?.id || '');
   document.getElementById('deviceStatus').value = device ? device.status : 'Available';
   bootstrap.Modal.getOrCreateInstance(document.getElementById('deviceModal')).show();
+  if (!device) updateAutoIds();
 }
 
-// Live preview of the QR code that will be generated on save
-document.getElementById('deviceId').addEventListener('input', function () {
-  const isEdit = !!document.getElementById('deviceDbId').value;
-  if (isEdit) return;
-  const devId = this.value.trim();
-  document.getElementById('deviceQr').value = devId ? ('NR-' + devId) : '';
-});
+// Auto-generate per-type sequential Device ID + QR (e.g. Ubidium -> UBD1, UBD2...)
+function scheduleAutoIds() {
+  clearTimeout(nextIdTimer);
+  nextIdTimer = setTimeout(updateAutoIds, 250);
+}
+
+async function updateAutoIds() {
+  if (document.getElementById('deviceDbId').value) return; // editing: keep existing ID
+  const name = document.getElementById('deviceName').value.trim();
+  const category = document.getElementById('deviceCategory').value.trim();
+  const idInput = document.getElementById('deviceId');
+  const qrInput = document.getElementById('deviceQr');
+  if (!name && !category) { idInput.value = ''; qrInput.value = ''; return; }
+  const seq = ++nextIdSeq;
+  try {
+    const params = new URLSearchParams();
+    if (name) params.set('device_name', name);
+    if (category) params.set('category', category);
+    const res = await apiFetch('/api/devices/next-id?' + params.toString());
+    if (seq !== nextIdSeq) return;
+    idInput.value = res.device_id || '';
+    qrInput.value = res.qr_code || '';
+  } catch (e) {
+    if (seq === nextIdSeq) { idInput.value = ''; qrInput.value = ''; }
+  }
+}
+
+document.getElementById('deviceName').addEventListener('input', scheduleAutoIds);
+document.getElementById('deviceCategory').addEventListener('input', scheduleAutoIds);
 
 function editDevice(id) {
   const d = allDevices.find(x => x.id === id);
@@ -286,7 +325,7 @@ async function saveDevice() {
       showToast('Device updated successfully');
     } else {
       saved = await apiFetch('/api/devices', { method: 'POST', body: payload });
-      showToast('Device added · QR Code: ' + (saved.qr_code || payload.qr_code));
+      showToast('Device added · ID: ' + (saved.device_id || payload.device_id) + ' · QR: ' + (saved.qr_code || payload.qr_code));
     }
     bootstrap.Modal.getInstance(document.getElementById('deviceModal')).hide();
     await loadMeta();
