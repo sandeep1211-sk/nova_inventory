@@ -56,15 +56,16 @@
             <th>Device Name</th>
             <th>QR Code</th>
             <th>Event</th>
+            <th>Event Owner</th>
             <th>Previous Status</th>
             <th>New Status</th>
             <th>Branch</th>
-            <th>Operator</th>
+            <th>Scanned By</th>
             <th>Remarks</th>
           </tr>
         </thead>
         <tbody id="movementsBody">
-          <tr class="empty-row"><td colspan="12">Loading movement history...</td></tr>
+          <tr class="empty-row"><td colspan="13">Loading movement history...</td></tr>
         </tbody>
       </table>
     </div>
@@ -98,7 +99,7 @@ function renderMovements(rows) {
   document.getElementById('moveCount').textContent = `${rows.length} transaction${rows.length === 1 ? '' : 's'}`;
   const tbody = document.getElementById('movementsBody');
   if (!rows.length) {
-    tbody.innerHTML = '<tr class="empty-row"><td colspan="12">No movement records found.</td></tr>';
+    tbody.innerHTML = '<tr class="empty-row"><td colspan="13">No movement records found.</td></tr>';
     return;
   }
   tbody.innerHTML = rows.map(r => `
@@ -110,6 +111,7 @@ function renderMovements(rows) {
       <td>${escapeHtml(r.device_name || '')}</td>
       <td><code class="inline">${escapeHtml(r.qr_code || '')}</code></td>
       <td>${escapeHtml(r.event_name || '-')}</td>
+      <td>${escapeHtml(r.event_owner || '-')}</td>
       <td>${escapeHtml(r.previous_status || '-')}</td>
       <td class="fw-700">${escapeHtml(r.new_status || '-')}</td>
       <td>${escapeHtml(r.branch_name || '-')}</td>

@@ -153,8 +153,10 @@
       </div>
 
       <div style="margin-top:12px;">
-        <label>Operator Name</label>
-        <input id="operatorName" placeholder="Operator" value="Operator">
+        <label>Scanned By / Person (Owner prefilled, editable)</label>
+        <input id="operatorName" list="peopleList" placeholder="Name of person scanning" value="Operator">
+        <datalist id="peopleList"></datalist>
+        <div class="hint">Auto-filled with the selected event's owner. Change it if another person is scanning — every scan records this name.</div>
       </div>
     </div>
   </div>
@@ -254,8 +256,10 @@ let scanBusy = false;
 let events = [];
 let branches = [];
 let server = '';
+let operatorTouched = false;
 
 const $ = id => document.getElementById(id);
+$('operatorName').addEventListener('input', () => { operatorTouched = true; });
 function esc(s){ return (s===null||s===undefined)?'':String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#039;'); }
 function badge(st){
   const key = String(st||'').replace(/\s+/g,'');
@@ -333,8 +337,12 @@ async function testConnection(){
   }
 }
 async function loadAll(){
-  const [ev, br] = await Promise.all([api('/api/events/list'), api('/api/branches')]);
+  const [ev, br, people] = await Promise.all([
+    api('/api/events/list'), api('/api/branches'),
+    api('/api/people').catch(()=>[])
+  ]);
   events = ev; branches = br;
+  $('peopleList').innerHTML = (people||[]).map(p=>`<option value="${esc(p)}"></option>`).join('');
   const sel = $('eventSelect');
   const cur = sel.value;
   sel.innerHTML = '<option value="">-- Select an event --</option>' + events.map(e =>
@@ -358,13 +366,16 @@ function setMode(m){
   loadLiveLists();
 }
 function onEventChange(){
+  operatorTouched = false;
   const ev = events.find(e=>String(e.id)===String($('eventSelect').value));
   const b = $('eventBanner');
   if(!ev){ b.style.display='none'; }
   else{
     b.style.display='block';
     $('bannerName').textContent = ev.event_name;
-    $('bannerMeta').innerHTML = `${esc(ev.event_id)} · ${esc(ev.event_date||'No date')} · ${esc(ev.location||'No location')} · ${esc(ev.status)}`;
+    $('bannerMeta').innerHTML = `${esc(ev.event_id)} · ${esc(ev.event_date||'No date')} · ${esc(ev.location||'No location')} · ${esc(ev.status)}`
+      + `<br>Owner: <b>${esc(ev.owner_name || 'Not assigned')}</b>`;
+    if(!operatorTouched){ $('operatorName').value = ev.owner_name || 'Operator'; }
   }
   loadLiveLists();
 }

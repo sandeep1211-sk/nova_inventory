@@ -40,6 +40,7 @@
         <span class="me-3"><i class="bi bi-calendar3"></i><span id="evDate"></span></span>
         <span><i class="bi bi-geo-alt"></i><span id="evLocation"></span></span>
       </div>
+      <div class="event-banner-meta mt-1"><i class="bi bi-person-badge"></i> Owner: <strong id="evOwner">-</strong></div>
     </div>
     <div>
       <span class="badge-status upcoming" id="evStatus">Upcoming</span>
@@ -239,6 +240,7 @@ async function loadTracking(eventId) {
   document.getElementById('evCode').textContent = ev.event_id;
   document.getElementById('evDate').textContent = ev.event_date || 'No date';
   document.getElementById('evLocation').textContent = ev.location || 'No location';
+  document.getElementById('evOwner').textContent = ev.owner_name || 'Not assigned';
   const st = document.getElementById('evStatus');
   st.className = 'badge-status ' + (ev.status === 'Completed' ? 'completed' : ev.status === 'Ongoing' ? 'ongoing' : 'upcoming');
   st.textContent = ev.status;

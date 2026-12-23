@@ -50,6 +50,7 @@ def init_db():
             event_date TEXT,
             location TEXT DEFAULT '',
             status TEXT NOT NULL DEFAULT 'Upcoming',
+            owner_name TEXT NOT NULL DEFAULT '',
             created_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
 
@@ -103,6 +104,11 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_movement_device ON movement_history(device_id);
         """
     )
+
+    # Migration: add owner_name to existing databases created before event ownership
+    cols = {r["name"] for r in cur.execute("PRAGMA table_info(events)").fetchall()}
+    if "owner_name" not in cols:
+        cur.execute("ALTER TABLE events ADD COLUMN owner_name TEXT NOT NULL DEFAULT ''")
 
     # Seed default branch if none
     cur.execute("SELECT COUNT(*) AS c FROM branches")

@@ -77,6 +77,24 @@ def normalize_status(status):
     return mapping.get(s.lower(), s)
 
 
+# Flexible column names accepted in uploaded Excel sheets for the event owner / person
+OWNER_COLUMNS = (
+    "Owner", "Owner Name", "Event Owner", "Event Incharge", "In Charge",
+    "Person In Charge", "Incharge", "Person", "Scanned By", "Scanner",
+    "Operator", "Operator Name",
+)
+
+
+def extract_owner(row):
+    """Pick the owner/person name from a row using any supported Excel column spelling."""
+    lookup = {str(k).strip().lower(): v for k, v in row.items()}
+    for col in OWNER_COLUMNS:
+        val = str(lookup.get(col.lower(), "") or "").strip()
+        if val and val.lower() != "nan":
+            return val
+    return ""
+
+
 def get_or_create_branch(conn, branch_name):
     name = str(branch_name or "").strip() or "Main Office"
     cur = conn.execute("SELECT id FROM branches WHERE lower(branch_name)=lower(?)", (name,))
@@ -179,7 +197,7 @@ def api_dashboard():
     }
     recent_movements = rows_to_dicts(conn.execute("""
         SELECT mh.*, d.device_id AS device_code, d.device_name, d.qr_code,
-               e.event_name, e.event_id AS event_code, b.branch_name
+               e.event_name, e.event_id AS event_code, e.owner_name AS event_owner, b.branch_name
         FROM movement_history mh
         JOIN devices d ON d.id = mh.device_id
         LEFT JOIN events e ON e.id = mh.event_id
@@ -521,8 +539,8 @@ def api_events():
     """
     params = []
     if q:
-        sql += " AND (lower(e.event_id) LIKE ? OR lower(e.event_name) LIKE ? OR lower(e.location) LIKE ?)"
-        like = f"%{q}%"; params.extend([like, like, like])
+        sql += " AND (lower(e.event_id) LIKE ? OR lower(e.event_name) LIKE ? OR lower(e.location) LIKE ? OR lower(COALESCE(e.owner_name,'')) LIKE ?)"
+        like = f"%{q}%"; params.extend([like, like, like, like])
     if status:
         sql += " AND e.status = ?"; params.append(status)
     sql += " ORDER BY e.event_date DESC, e.id DESC"
@@ -535,9 +553,22 @@ def api_events():
 def api_events_list():
     conn = get_db()
     rows = rows_to_dicts(conn.execute(
-        "SELECT id, event_id, event_name, event_date, location, status FROM events ORDER BY event_date DESC, id DESC").fetchall())
+        "SELECT id, event_id, event_name, event_date, location, status, owner_name FROM events ORDER BY event_date DESC, id DESC").fetchall())
     conn.close()
     return jsonify(rows)
+
+
+@app.route("/api/people")
+def api_people():
+    """Known persons (event owners + past scanners) for autocomplete on scan screens."""
+    conn = get_db()
+    names = set()
+    for r in conn.execute("SELECT DISTINCT owner_name FROM events WHERE owner_name IS NOT NULL AND owner_name != ''").fetchall():
+        names.add(r["owner_name"].strip())
+    for r in conn.execute("SELECT DISTINCT operator_name FROM movement_history WHERE operator_name IS NOT NULL AND operator_name != '' AND operator_name != 'Operator' AND operator_name != 'System'").fetchall():
+        names.add(r["operator_name"].strip())
+    conn.close()
+    return jsonify(sorted(names, key=str.lower))
 
 
 @app.route("/api/events", methods=["POST"])
@@ -548,12 +579,13 @@ def api_events_create():
     event_date = parse_date(data.get("event_date"))
     location = (data.get("location") or "").strip()
     status = (data.get("status") or "Upcoming").strip() or "Upcoming"
+    owner_name = (data.get("owner_name") or data.get("owner") or "").strip()
     if not event_id or not event_name:
         return jsonify({"ok": False, "error": "Event ID and Event Name are required"}), 400
     conn = get_db()
     try:
-        conn.execute("""INSERT INTO events (event_id, event_name, event_date, location, status, created_at)
-                        VALUES (?, ?, ?, ?, ?, ?)""", (event_id, event_name, event_date, location, status, now_ts()))
+        conn.execute("""INSERT INTO events (event_id, event_name, event_date, location, status, owner_name, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)""", (event_id, event_name, event_date, location, status, owner_name, now_ts()))
         conn.commit()
     except sqlite3.IntegrityError:
         conn.close()
@@ -570,12 +602,13 @@ def api_events_update(ev_db_id):
     event_date = parse_date(data.get("event_date"))
     location = (data.get("location") or "").strip()
     status = (data.get("status") or "Upcoming").strip() or "Upcoming"
+    owner_name = (data.get("owner_name") or data.get("owner") or "").strip()
     if not event_id or not event_name:
         return jsonify({"ok": False, "error": "Event ID and Event Name are required"}), 400
     conn = get_db()
     try:
-        conn.execute("UPDATE events SET event_id=?, event_name=?, event_date=?, location=?, status=? WHERE id=?",
-                     (event_id, event_name, event_date, location, status, ev_db_id))
+        conn.execute("UPDATE events SET event_id=?, event_name=?, event_date=?, location=?, status=?, owner_name=? WHERE id=?",
+                     (event_id, event_name, event_date, location, status, owner_name, ev_db_id))
         conn.commit()
     except sqlite3.IntegrityError:
         conn.close()
@@ -629,7 +662,7 @@ def api_scan_outward():
     data = request.get_json(force=True)
     qr_code = (data.get("qr_code") or "").strip()
     event_db_id = data.get("event_id")
-    operator_name = (data.get("operator_name") or "Operator").strip() or "Operator"
+    operator_name = (data.get("operator_name") or data.get("scanned_by") or "").strip()
 
     if not qr_code:
         return jsonify({"ok": False, "error": "QR code is required"}), 400
@@ -643,6 +676,8 @@ def api_scan_outward():
         if not event:
             conn.rollback(); conn.close()
             return jsonify({"ok": False, "error": "Selected event not found"}), 404
+        if not operator_name:
+            operator_name = (event.get("owner_name") or "").strip() or "Operator"
 
         device = device_with_branch(conn, qr_code=qr_code)
         if not device:
@@ -718,7 +753,7 @@ def api_scan_return():
     event_db_id = data.get("event_id")
     return_status = normalize_status(data.get("return_status") or "Available")
     receiving_branch_id = data.get("receiving_branch_id")
-    operator_name = (data.get("operator_name") or "Operator").strip() or "Operator"
+    operator_name = (data.get("operator_name") or data.get("scanned_by") or "").strip()
     notes = (data.get("notes") or "").strip()
 
     if not qr_code:
@@ -735,6 +770,8 @@ def api_scan_return():
         if not event:
             conn.rollback(); conn.close()
             return jsonify({"ok": False, "error": "Selected event not found"}), 404
+        if not operator_name:
+            operator_name = (event.get("owner_name") or "").strip() or "Operator"
 
         device = device_with_branch(conn, qr_code=qr_code)
         if not device:
@@ -821,7 +858,7 @@ def api_movements():
     device_id = (request.args.get("device_id") or "").strip()  # db id
     sql = """
         SELECT mh.*, d.device_id AS device_code, d.device_name, d.qr_code,
-               e.event_name, e.event_id AS event_code, b.branch_name
+               e.event_name, e.event_id AS event_code, e.owner_name AS event_owner, b.branch_name
         FROM movement_history mh
         JOIN devices d ON d.id = mh.device_id
         LEFT JOIN events e ON e.id = mh.event_id
@@ -948,6 +985,7 @@ def import_devices():
 
 @app.route("/api/import/events", methods=["POST"])
 def import_events():
+    """Import events and their owners. Re-uploading an existing Event ID updates it (including Owner)."""
     if "file" not in request.files:
         return jsonify({"ok": False, "error": "No file uploaded"}), 400
     try:
@@ -955,37 +993,107 @@ def import_events():
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 400
 
-    required = ["Event ID", "Event Name", "Event Date", "Location", "Status"]
-    missing = [c for c in required if c not in headers]
+    lower_headers = {str(h).strip().lower() for h in headers}
+    required = ["Event ID", "Event Name"]
+    missing = [c for c in required if c.lower() not in lower_headers]
     if missing:
-        return jsonify({"ok": False, "error": f"Missing columns: {', '.join(missing)}. Expected: {', '.join(required)}"}), 400
+        return jsonify({"ok": False, "error": f"Missing columns: {', '.join(missing)}. Expected at least: {', '.join(required)}. Optional: Event Date, Location, Status, Owner"}), 400
+
+    def cell(row, *names):
+        lookup = {str(k).strip().lower(): v for k, v in row.items()}
+        for n in names:
+            if n.lower() in lookup:
+                return str(lookup[n.lower()] or "").strip()
+        return ""
 
     conn = get_db()
     success = 0
+    updated = 0
     failed = 0
     errors = []
     for idx, row in enumerate(rows, start=2):
-        event_id = str(row.get("Event ID", "")).strip()
-        event_name = str(row.get("Event Name", "")).strip()
-        event_date = parse_date(row.get("Event Date"))
-        location = str(row.get("Location", "")).strip()
-        status = str(row.get("Status", "Upcoming")).strip() or "Upcoming"
-        if not event_id or not event_name:
+        event_id = cell(row, "Event ID", "Event Code", "Event No")
+        event_name = cell(row, "Event Name", "Event")
+        event_date = parse_date(cell(row, "Event Date", "Date"))
+        location = cell(row, "Location", "Venue")
+        status = cell(row, "Status", "Event Status") or "Upcoming"
+        owner_name = extract_owner(row)
+        if not event_id:
             failed += 1
-            errors.append(f"Row {idx}: Event ID and Event Name are required")
+            errors.append(f"Row {idx}: Event ID is required")
             continue
+        existing = conn.execute("SELECT * FROM events WHERE lower(event_id)=lower(?)", (event_id,)).fetchone()
         try:
-            conn.execute("""INSERT INTO events (event_id, event_name, event_date, location, status, created_at)
-                            VALUES (?, ?, ?, ?, ?, ?)""",
-                         (event_id, event_name, event_date, location, status, now_ts()))
+            if existing:
+                # Update owner and any other columns supplied in this sheet (blank optional cells keep existing values)
+                conn.execute("""UPDATE events SET
+                                event_name=?, event_date=CASE WHEN ?!='' THEN ? ELSE event_date END,
+                                location=CASE WHEN ?!='' THEN ? ELSE location END,
+                                status=CASE WHEN ?!='' THEN ? ELSE status END,
+                                owner_name=CASE WHEN ?!='' THEN ? ELSE owner_name END
+                                WHERE id=?""",
+                             (event_name or existing["event_name"], event_date, event_date,
+                              location, location, status, status,
+                              owner_name, owner_name, existing["id"]))
+                updated += 1
+            else:
+                if not event_name:
+                    failed += 1
+                    errors.append(f"Row {idx}: Event Name is required for new events")
+                    continue
+                conn.execute("""INSERT INTO events (event_id, event_name, event_date, location, status, owner_name, created_at)
+                                VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                             (event_id, event_name, event_date, location, status, owner_name, now_ts()))
+                success += 1
             conn.commit()
-            success += 1
         except sqlite3.IntegrityError:
             conn.rollback()
             failed += 1
-            errors.append(f"Row {idx} ({event_id}): Duplicate Event ID")
+            errors.append(f"Row {idx} ({event_id}): Could not save event (duplicate ID)")
     conn.close()
-    return jsonify({"ok": True, "success": success, "failed": failed, "errors": errors[:50]})
+    return jsonify({"ok": True, "success": success + updated, "created": success, "updated": updated,
+                    "failed": failed, "errors": errors[:50]})
+
+
+@app.route("/api/import/event-owners", methods=["POST"])
+def import_event_owners():
+    """Upload a sheet of Event ID + Owner / Scanned By to assign event owners."""
+    if "file" not in request.files:
+        return jsonify({"ok": False, "error": "No file uploaded"}), 400
+    try:
+        headers, rows = read_uploaded_excel(request.files["file"])
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    lower_headers = {str(h).strip().lower() for h in headers}
+    if "event id" not in lower_headers:
+        return jsonify({"ok": False, "error": "Missing column: Event ID"}), 400
+    if not any(c.lower() in lower_headers for c in OWNER_COLUMNS):
+        return jsonify({"ok": False, "error": f"Missing owner column. Use one of: {', '.join(OWNER_COLUMNS[:6])}"}), 400
+
+    def event_id_of(row):
+        lookup = {str(k).strip().lower(): v for k, v in row.items()}
+        return str(lookup.get("event id", "") or "").strip()
+
+    conn = get_db()
+    updated = 0
+    failed = 0
+    errors = []
+    for idx, row in enumerate(rows, start=2):
+        eid = event_id_of(row)
+        owner = extract_owner(row)
+        if not eid or not owner:
+            failed += 1
+            errors.append(f"Row {idx}: Event ID and Owner are required")
+            continue
+        cur = conn.execute("UPDATE events SET owner_name=? WHERE lower(event_id)=lower(?)", (owner, eid))
+        if cur.rowcount:
+            updated += 1
+        else:
+            failed += 1
+            errors.append(f"Row {idx} ({eid}): Event ID not found in database")
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True, "success": updated, "updated": updated, "failed": failed, "errors": errors[:50]})
 
 
 def export_excel(headers, rows, filename):
@@ -1030,9 +1138,10 @@ def export_events_allocations():
     conn = get_db()
     headers, rows = query_rows(conn, """
         SELECT e.event_id AS 'Event ID', e.event_name AS 'Event Name', e.event_date AS 'Event Date',
-               e.location AS 'Location', e.status AS 'Event Status',
+               e.location AS 'Location', e.status AS 'Event Status', e.owner_name AS 'Event Owner',
                d.device_id AS 'Device ID', d.device_name AS 'Device Name', d.qr_code AS 'QR Code',
-               a.allocation_status AS 'Allocation Status', a.issue_date AS 'Issue Date', a.return_date AS 'Return Date'
+               a.allocation_status AS 'Allocation Status', a.issue_date AS 'Issue Date', a.return_date AS 'Return Date',
+               a.issued_by AS 'Issued By', a.received_by AS 'Received By'
         FROM events e
         LEFT JOIN allocations a ON a.event_id=e.id
         LEFT JOIN devices d ON d.id=a.device_id
@@ -1047,8 +1156,10 @@ def export_pending_returns():
     conn = get_db()
     headers, rows = query_rows(conn, """
         SELECT e.event_id AS 'Event ID', e.event_name AS 'Event Name', e.event_date AS 'Event Date',
+               e.owner_name AS 'Event Owner',
                d.device_id AS 'Device ID', d.device_name AS 'Device Name', d.qr_code AS 'QR Code',
-               d.category AS 'Category', b.branch_name AS 'Issued Branch', a.issue_date AS 'Issue Date'
+               d.category AS 'Category', b.branch_name AS 'Issued Branch', a.issue_date AS 'Issue Date',
+               a.issued_by AS 'Issued By'
         FROM allocations a
         JOIN events e ON e.id=a.event_id
         JOIN devices d ON d.id=a.device_id
@@ -1067,8 +1178,8 @@ def export_movements():
         SELECT mh.id AS 'Transaction ID', d.device_id AS 'Device ID', d.device_name AS 'Device Name',
                d.qr_code AS 'QR Code', e.event_id AS 'Event ID', e.event_name AS 'Event Name',
                mh.transaction_type AS 'Transaction Type', mh.previous_status AS 'Previous Status',
-               mh.new_status AS 'New Status', b.branch_name AS 'Branch', mh.operator_name AS 'Operator',
-               mh.transaction_timestamp AS 'Timestamp', mh.remarks AS 'Remarks'
+               mh.new_status AS 'New Status', b.branch_name AS 'Branch', e.owner_name AS 'Event Owner',
+               mh.operator_name AS 'Scanned By', mh.transaction_timestamp AS 'Timestamp', mh.remarks AS 'Remarks'
         FROM movement_history mh
         JOIN devices d ON d.id=mh.device_id
         LEFT JOIN events e ON e.id=mh.event_id
@@ -1098,9 +1209,10 @@ def export_branch_inventory():
 def export_event_report(event_db_id):
     conn = get_db()
     headers, rows = query_rows(conn, """
-        SELECT e.event_id AS 'Event ID', e.event_name AS 'Event Name', d.device_id AS 'Device ID',
-               d.device_name AS 'Device Name', d.qr_code AS 'QR Code',
+        SELECT e.event_id AS 'Event ID', e.event_name AS 'Event Name', e.owner_name AS 'Event Owner',
+               d.device_id AS 'Device ID', d.device_name AS 'Device Name', d.qr_code AS 'QR Code',
                a.allocation_status AS 'Allocation Status', a.issue_date AS 'Issue Date', a.return_date AS 'Return Date',
+               a.issued_by AS 'Issued By', a.received_by AS 'Received By',
                b1.branch_name AS 'Issued Branch', b2.branch_name AS 'Received Branch', d.status AS 'Current Device Status'
         FROM allocations a
         JOIN events e ON e.id=a.event_id
@@ -1127,12 +1239,22 @@ def template_devices():
 
 @app.route("/api/template/events")
 def template_events():
-    headers = ["Event ID", "Event Name", "Event Date", "Location", "Status"]
+    headers = ["Event ID", "Event Name", "Event Date", "Location", "Status", "Owner"]
     rows = [
-        {"Event ID": "EVT001", "Event Name": "E-City Run 2027", "Event Date": "15-01-2027", "Location": "Bengaluru", "Status": "Upcoming"},
-        {"Event ID": "EVT002", "Event Name": "Marathon Event", "Event Date": "20-02-2027", "Location": "Chennai", "Status": "Upcoming"},
+        {"Event ID": "EVT001", "Event Name": "E-City Run 2027", "Event Date": "15-01-2027", "Location": "Bengaluru", "Status": "Upcoming", "Owner": "Ravi Kumar"},
+        {"Event ID": "EVT002", "Event Name": "Marathon Event", "Event Date": "20-02-2027", "Location": "Chennai", "Status": "Upcoming", "Owner": "Priya Sharma"},
     ]
     return export_excel(headers, rows, "event_import_template.xlsx")
+
+
+@app.route("/api/template/event-owners")
+def template_event_owners():
+    headers = ["Event ID", "Owner"]
+    rows = [
+        {"Event ID": "EVT001", "Owner": "Ravi Kumar"},
+        {"Event ID": "EVT002", "Owner": "Priya Sharma"},
+    ]
+    return export_excel(headers, rows, "event_owners_template.xlsx")
 
 
 # -------------------- INIT & RUN --------------------

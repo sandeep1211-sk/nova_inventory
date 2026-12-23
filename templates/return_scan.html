@@ -34,10 +34,18 @@
               <span class="me-3"><i class="bi bi-calendar3"></i><span id="bannerEventDate"></span></span>
               <span><i class="bi bi-geo-alt"></i><span id="bannerEventLocation"></span></span>
             </div>
+            <div class="event-banner-meta mt-1"><i class="bi bi-person-badge"></i> Owner: <strong id="bannerEventOwner">-</strong></div>
           </div>
           <div>
             <span class="badge-status upcoming" id="bannerEventStatus">Upcoming</span>
           </div>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label">Scanned By / Person Receiving <span class="badge bg-success">Owner Prefilled</span></label>
+          <input type="text" class="form-control" id="operatorName" list="peopleOptions" placeholder="Name of person scanning the QR" value="Operator">
+          <datalist id="peopleOptions"></datalist>
+          <div class="form-text">Auto-filled with the event owner; change it if another person is scanning.</div>
         </div>
 
         <div class="row g-3 mb-3">
@@ -168,11 +176,12 @@
                 <th>Device Name</th>
                 <th>QR Code</th>
                 <th>Return Time</th>
+                <th>Scanned By</th>
                 <th>Status</th>
               </tr>
             </thead>
             <tbody id="returnedBody">
-              <tr class="empty-row"><td colspan="6">Select an event to see returns.</td></tr>
+              <tr class="empty-row"><td colspan="7">Select an event to see returns.</td></tr>
             </tbody>
           </table>
         </div>
@@ -199,11 +208,12 @@
             <th>QR Code</th>
             <th>Category</th>
             <th>Issue Date</th>
+            <th>Issued By</th>
             <th>Status</th>
           </tr>
         </thead>
         <tbody id="pendingBody">
-          <tr class="empty-row"><td colspan="6">Select an event to see pending returns.</td></tr>
+          <tr class="empty-row"><td colspan="7">Select an event to see pending returns.</td></tr>
         </tbody>
       </table>
     </div>
@@ -218,18 +228,27 @@ let events = [];
 let branches = [];
 let scanner = null;
 let scanBusy = false;
+let operatorTouched = false;
 
 async function loadEvents() {
   events = await apiFetch('/api/events/list');
   const sel = document.getElementById('eventSelect');
+  const current = sel.value;
   sel.innerHTML = '<option value="">-- Select an event --</option>' +
     events.map(e => `<option value="${e.id}">${escapeHtml(e.event_name)} (${escapeHtml(e.event_id)}) - ${escapeHtml(e.status)}</option>`).join('');
   const params = new URLSearchParams(window.location.search);
   const pre = params.get('event_id');
   if (pre && events.find(e => String(e.id) === String(pre))) sel.value = pre;
+  else if (current) sel.value = current;
   updateEventBanner();
+  apiFetch('/api/people').then(names => {
+    document.getElementById('peopleOptions').innerHTML = names.map(n => `<option value="${escapeHtml(n)}"></option>`).join('');
+  }).catch(() => {});
   await loadReturnLists();
 }
+
+document.getElementById('eventSelect').addEventListener('change', () => { operatorTouched = false; updateEventBanner(); });
+document.getElementById('operatorName').addEventListener('input', () => { operatorTouched = true; });
 
 async function loadBranches() {
   branches = await apiFetch('/api/branches');
@@ -247,6 +266,10 @@ function updateEventBanner() {
   document.getElementById('bannerEventId').textContent = ev.event_id;
   document.getElementById('bannerEventDate').textContent = ev.event_date || 'No date';
   document.getElementById('bannerEventLocation').textContent = ev.location || 'No location';
+  document.getElementById('bannerEventOwner').textContent = ev.owner_name || 'Not assigned';
+  if (!operatorTouched) {
+    document.getElementById('operatorName').value = ev.owner_name || 'Operator';
+  }
   const st = document.getElementById('bannerEventStatus');
   st.className = 'badge-status ' + (ev.status === 'Completed' ? 'completed' : ev.status === 'Ongoing' ? 'ongoing' : 'upcoming');
   st.textContent = ev.status;
@@ -283,7 +306,7 @@ async function handleQrScan(qrText) {
       event_id: Number(eventId),
       return_status: document.getElementById('returnStatus').value,
       receiving_branch_id: document.getElementById('receivingBranch').value || null,
-      operator_name: 'Operator'
+      operator_name: document.getElementById('operatorName').value.trim() || 'Operator'
     };
     const data = await apiFetch('/api/scan/return', { method: 'POST', body: payload });
     // Show preview; after return device status is updated
@@ -328,8 +351,8 @@ async function loadReturnLists() {
   const returnedBody = document.getElementById('returnedBody');
   const pendingBody = document.getElementById('pendingBody');
   if (!eventId) {
-    returnedBody.innerHTML = '<tr class="empty-row"><td colspan="6">Select an event to see returns.</td></tr>';
-    pendingBody.innerHTML = '<tr class="empty-row"><td colspan="6">Select an event to see pending returns.</td></tr>';
+    returnedBody.innerHTML = '<tr class="empty-row"><td colspan="7">Select an event to see returns.</td></tr>';
+    pendingBody.innerHTML = '<tr class="empty-row"><td colspan="7">Select an event to see pending returns.</td></tr>';
     document.getElementById('returnedCount').textContent = '0';
     document.getElementById('pendingCount').textContent = '0';
     return;
@@ -341,7 +364,7 @@ async function loadReturnLists() {
 
     const returned = data.returned || [];
     if (!returned.length) {
-      returnedBody.innerHTML = '<tr class="empty-row"><td colspan="6">No devices returned yet for this event.</td></tr>';
+      returnedBody.innerHTML = '<tr class="empty-row"><td colspan="7">No devices returned yet for this event.</td></tr>';
     } else {
       returnedBody.innerHTML = returned.map((r, i) => `
         <tr>
@@ -350,6 +373,7 @@ async function loadReturnLists() {
           <td>${escapeHtml(r.device_name)}</td>
           <td><code class="inline">${escapeHtml(r.qr_code)}</code></td>
           <td>${fmtDateTime(r.return_date)}</td>
+          <td>${escapeHtml(r.received_by || '-')}</td>
           <td>${statusBadge(r.device_status || 'Available')}</td>
         </tr>
       `).join('');
@@ -357,7 +381,7 @@ async function loadReturnLists() {
 
     const pending = data.pending || [];
     if (!pending.length) {
-      pendingBody.innerHTML = '<tr class="empty-row"><td colspan="6">No pending returns. All devices are accounted for.</td></tr>';
+      pendingBody.innerHTML = '<tr class="empty-row"><td colspan="7">No pending returns. All devices are accounted for.</td></tr>';
     } else {
       pendingBody.innerHTML = pending.map(r => `
         <tr>
@@ -366,6 +390,7 @@ async function loadReturnLists() {
           <td><code class="inline">${escapeHtml(r.qr_code)}</code></td>
           <td>${escapeHtml(r.category || '-')}</td>
           <td>${fmtDateTime(r.issue_date)}</td>
+          <td>${escapeHtml(r.issued_by || '-')}</td>
           <td>${statusBadge('At Event')}</td>
         </tr>
       `).join('');

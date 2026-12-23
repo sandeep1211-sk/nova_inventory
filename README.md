@@ -131,21 +131,29 @@ Rules:
 - `Status` allowed: `Available`, `Reserved`, `Under Maintenance`, `Damaged`, `Missing`, `At Event`
 - Unknown branch names are auto-created
 
-### B. Event Master Import
-Required columns (exact names):
+### B. Event Master Import (with Event Owner)
+Required columns: `Event ID`, `Event Name`. Optional: `Event Date`, `Location`, `Status`, **`Owner`** (the person who owns / is in charge of that event).
 
-| Event ID | Event Name | Event Date | Location | Status |
-|---|---|---|---|---|
-| EVT001 | E-City Run 2027 | 15-01-2027 | Bengaluru | Upcoming |
+| Event ID | Event Name | Event Date | Location | Status | Owner |
+|---|---|---|---|---|---|
+| EVT001 | E-City Run 2027 | 15-01-2027 | Bengaluru | Upcoming | Ravi Kumar |
+| EVT002 | Marathon Event | 20-02-2027 | Chennai | Upcoming | Priya Sharma |
 
 Rules:
-- `Event ID` must be unique
+- Re-uploading an **existing `Event ID` updates it** (including `Owner`), so you can upload your owner list anytime without duplicating events.
+- Owner column aliases accepted: `Owner`, `Owner Name`, `Event Owner`, `In Charge`, `Person In Charge`, `Person`, `Scanned By`, `Operator`.
+- A separate 2-column sheet (`Event ID` + `Owner`) also works via `/api/import/event-owners` or the **Owners Template** button.
 - Date formats like `DD-MM-YYYY` / `YYYY-MM-DD` are accepted
 
 You can download sample templates from:
 - **Inventory page** → "Sample Template"
-- **Events page** → "Sample Template"
+- **Events page** → "Events Template" and "Owners Template"
 - **Reports & Excel** page → template buttons
+
+### C. Event Owner & Who Scanned the QR
+- Each event has **one Owner / Person In-Charge**, set manually on the Events page or via Excel upload.
+- On **Outward Scan**, **Return Scan**, and **mobile_scanner.html**, the **Scanned By** field is automatically pre-filled with the selected event's owner. The person scanning can edit it if someone else is scanning.
+- Every transaction saves the scanner name in `allocations.issued_by` / `received_by` and `movement_history.operator_name`, and it is shown in scan lists, Movement History, and Excel exports alongside the **Event Owner**.
 
 ---
 

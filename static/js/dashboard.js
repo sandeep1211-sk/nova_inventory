@@ -29,7 +29,7 @@ function setText(id, value) {
 function renderRunningEvents(rows) {
   const tbody = document.getElementById('runningEventsBody');
   if (!rows.length) {
-    tbody.innerHTML = '<tr class="empty-row"><td colspan="5">No active events found. <a href="/events">Create an event</a>.</td></tr>';
+    tbody.innerHTML = '<tr class="empty-row"><td colspan="6">No active events found. <a href="/events">Create an event</a>.</td></tr>';
     return;
   }
   tbody.innerHTML = rows.map(r => `
@@ -38,6 +38,7 @@ function renderRunningEvents(rows) {
         <div class="fw-700">${escapeHtml(r.event_name)}</div>
         <div class="muted" style="font-size:12px;">${escapeHtml(r.event_id || '')}</div>
       </td>
+      <td>${r.owner_name ? escapeHtml(r.owner_name) : '<span class="muted">-</span>'}</td>
       <td>${fmtDate(r.event_date)}</td>
       <td>${statusBadge(r.status)}</td>
       <td><span class="fw-700">${r.issued_count || 0}</span></td>

@@ -34,10 +34,18 @@
               <span class="me-3"><i class="bi bi-calendar3"></i><span id="bannerEventDate"></span></span>
               <span><i class="bi bi-geo-alt"></i><span id="bannerEventLocation"></span></span>
             </div>
+            <div class="event-banner-meta mt-1"><i class="bi bi-person-badge"></i> Owner: <strong id="bannerEventOwner">-</strong></div>
           </div>
           <div>
             <span class="badge-status upcoming" id="bannerEventStatus">Upcoming</span>
           </div>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label">Scanned By / Person Issuing <span class="badge bg-success">Owner Prefilled</span></label>
+          <input type="text" class="form-control" id="operatorName" list="peopleOptions" placeholder="Name of person scanning the QR" value="Operator">
+          <datalist id="peopleOptions"></datalist>
+          <div class="form-text">Auto-filled with the event owner; change it if another person is scanning.</div>
         </div>
 
         <div class="scanner-box mb-3" id="scannerBox">
@@ -130,11 +138,12 @@
                 <th>QR Code</th>
                 <th>Category</th>
                 <th>Issue Time</th>
+                <th>Scanned By</th>
                 <th>Status</th>
               </tr>
             </thead>
             <tbody id="issuedBody">
-              <tr class="empty-row"><td colspan="7">Select an event to see issued devices.</td></tr>
+              <tr class="empty-row"><td colspan="8">Select an event to see issued devices.</td></tr>
             </tbody>
           </table>
         </div>
@@ -150,6 +159,7 @@
 let events = [];
 let scanner = null;
 let scanBusy = false;
+let operatorTouched = false;
 
 async function loadEvents() {
   events = await apiFetch('/api/events/list');
@@ -166,8 +176,14 @@ async function loadEvents() {
     sel.value = current;
   }
   updateEventBanner();
+  apiFetch('/api/people').then(names => {
+    document.getElementById('peopleOptions').innerHTML = names.map(n => `<option value="${escapeHtml(n)}"></option>`).join('');
+  }).catch(() => {});
   await loadIssuedList();
 }
+
+document.getElementById('eventSelect').addEventListener('change', () => { operatorTouched = false; updateEventBanner(); });
+document.getElementById('operatorName').addEventListener('input', () => { operatorTouched = true; });
 
 function updateEventBanner() {
   const id = document.getElementById('eventSelect').value;
@@ -179,6 +195,10 @@ function updateEventBanner() {
   document.getElementById('bannerEventId').textContent = ev.event_id;
   document.getElementById('bannerEventDate').textContent = ev.event_date || 'No date';
   document.getElementById('bannerEventLocation').textContent = ev.location || 'No location';
+  document.getElementById('bannerEventOwner').textContent = ev.owner_name || 'Not assigned';
+  if (!operatorTouched) {
+    document.getElementById('operatorName').value = ev.owner_name || 'Operator';
+  }
   const st = document.getElementById('bannerEventStatus');
   st.className = 'badge-status ' + (ev.status === 'Completed' ? 'completed' : ev.status === 'Ongoing' ? 'ongoing' : 'upcoming');
   st.textContent = ev.status;
@@ -216,7 +236,11 @@ async function handleQrScan(qrText) {
   try {
     const data = await apiFetch('/api/scan/outward', {
       method: 'POST',
-      body: { qr_code: qrText, event_id: Number(eventId), operator_name: 'Operator' }
+      body: {
+        qr_code: qrText,
+        event_id: Number(eventId),
+        operator_name: document.getElementById('operatorName').value.trim() || 'Operator'
+      }
     });
     setPreview(data.device);
     showScanStatus(`<i class="bi bi-check-circle-fill me-1"></i> ${escapeHtml(data.message)}`, 'success');
@@ -256,7 +280,7 @@ async function loadIssuedList() {
   const tbody = document.getElementById('issuedBody');
   const badge = document.getElementById('issuedCountBadge');
   if (!eventId) {
-    tbody.innerHTML = '<tr class="empty-row"><td colspan="7">Select an event to see issued devices.</td></tr>';
+    tbody.innerHTML = '<tr class="empty-row"><td colspan="8">Select an event to see issued devices.</td></tr>';
     badge.textContent = '0 issued';
     return;
   }
@@ -264,7 +288,7 @@ async function loadIssuedList() {
     const rows = await apiFetch('/api/scan/outward/event/' + eventId);
     badge.textContent = `${rows.length} issued`;
     if (!rows.length) {
-      tbody.innerHTML = '<tr class="empty-row"><td colspan="7">No devices issued to this event yet. Scan a QR code to begin.</td></tr>';
+      tbody.innerHTML = '<tr class="empty-row"><td colspan="8">No devices issued to this event yet. Scan a QR code to begin.</td></tr>';
       return;
     }
     tbody.innerHTML = rows.map((r, i) => `
@@ -275,12 +299,13 @@ async function loadIssuedList() {
         <td><code class="inline">${escapeHtml(r.qr_code)}</code></td>
         <td>${escapeHtml(r.category || '-')}</td>
         <td>${fmtDateTime(r.issue_date)}</td>
+        <td>${escapeHtml(r.issued_by || '-')}</td>
         <td>${statusBadge('Issued')}</td>
       </tr>
     `).join('');
   } catch (err) {
     console.error(err);
-    tbody.innerHTML = `<tr class="empty-row"><td colspan="7" class="text-danger">Failed to load list: ${escapeHtml(err.message)}</td></tr>`;
+    tbody.innerHTML = `<tr class="empty-row"><td colspan="8" class="text-danger">Failed to load list: ${escapeHtml(err.message)}</td></tr>`;
   }
 }
 
