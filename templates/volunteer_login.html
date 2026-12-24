@@ -59,10 +59,19 @@
         </div>
       </div>
 
+      <div id="step3" class="text-center" style="display:none;">
+        <div class="mb-3" style="font-size:40px;color:#c8102e;"><i class="bi bi-hourglass-split"></i></div>
+        <div class="fw-bold fs-6 mb-1">Waiting for Admin Approval</div>
+        <p class="text-muted small mb-3">Your registration is submitted. The admin must approve <b id="waitName">-</b> (<b id="waitMobile">-</b>) before you can enter.</p>
+        <button class="btn btn-nr w-100 py-2 mb-2" id="checkApprovalBtn" onclick="checkApproval()"><i class="bi bi-arrow-clockwise me-1"></i>Check Approval Status</button>
+        <div class="small text-muted d-none" id="approvalNote">Still pending — we will check automatically.</div>
+        <a href="#" class="small d-inline-block mt-3" onclick="resetSteps(event)">Use another number</a>
+      </div>
+
       <div class="alert py-2 px-3 mt-3 mb-0 small d-none" id="loginMsg"></div>
     </div>
     <div class="card-footer bg-light text-center small text-muted py-2">
-      <a href="/" class="text-decoration-none"><i class="bi bi-shield-lock me-1"></i>Admin Portal</a>
+      <i class="bi bi-shield-check me-1"></i>NovaRace Systems
     </div>
   </div>
 
@@ -76,10 +85,14 @@
       if (busy) { btn.dataset.html = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>' + text; }
       else { btn.disabled = false; if (btn.dataset.html) btn.innerHTML = btn.dataset.html; }
     }
+    let approvalTimer = null;
+    function stopApprovalPolling() { if (approvalTimer) { clearInterval(approvalTimer); approvalTimer = null; } }
     function resetSteps(e) {
       if (e) e.preventDefault();
+      stopApprovalPolling();
       document.getElementById('step1').style.display = 'block';
       document.getElementById('step2').style.display = 'none';
+      document.getElementById('step3').style.display = 'none';
       document.getElementById('dot1').className = 'step-dot active';
       document.getElementById('dot2').className = 'step-dot';
       document.getElementById('loginMsg').className = 'alert d-none';
@@ -114,6 +127,7 @@
           msg(data.message || 'OTP sent to your mobile', 'success');
         }
         document.getElementById('step1').style.display = 'none';
+        document.getElementById('step3').style.display = 'none';
         document.getElementById('step2').style.display = 'block';
         document.getElementById('dot1').className = 'step-dot';
         document.getElementById('dot2').className = 'step-dot active';
@@ -138,8 +152,36 @@
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'OTP verification failed');
+        if (data.pending_approval) {
+          stopApprovalPolling();
+          document.getElementById('waitName').textContent = data.volunteer.name;
+          document.getElementById('waitMobile').textContent = '+91 ' + data.volunteer.mobile;
+          document.getElementById('step1').style.display = 'none';
+          document.getElementById('step2').style.display = 'none';
+          document.getElementById('step3').style.display = 'block';
+          document.getElementById('approvalNote').classList.add('d-none');
+          msg('Registration submitted. Ask the admin to approve your number.', 'warning');
+          approvalTimer = setInterval(checkApproval, 5000);
+          return;
+        }
+        stopApprovalPolling();
         window.location.href = '/volunteer/app';
       } catch (err) { msg(err.message); setBtn(btn, false); }
+    }
+
+    async function checkApproval() {
+      const mobile = document.getElementById('volMobile').value.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
+      try {
+        const res = await fetch('/api/volunteer/otp/status?mobile=' + encodeURIComponent(mobile));
+        const data = await res.json();
+        if (res.ok && data.approved) {
+          stopApprovalPolling();
+          msg('Approved by admin! Signing you in...', 'success');
+          await verifyOtp();
+          return;
+        }
+        document.getElementById('approvalNote').classList.remove('d-none');
+      } catch (e) { /* keep polling */ }
     }
 
     document.getElementById('volOtp').addEventListener('keydown', e => { if (e.key === 'Enter') verifyOtp(); });

@@ -132,7 +132,7 @@ def current_volunteer():
         return None
     conn = get_db()
     row = conn.execute(
-        """SELECT v.id, v.name, v.mobile, s.token, s.expires_at
+        """SELECT v.id, v.name, v.mobile, v.approved, s.token, s.expires_at
            FROM volunteer_sessions s JOIN volunteers v ON v.id = s.volunteer_id
            WHERE s.token = ?""",
         (token,),
@@ -141,7 +141,7 @@ def current_volunteer():
     if not row:
         return None
     vol = dict(row)
-    if vol["expires_at"] < now_ts():
+    if vol["expires_at"] < now_ts() or not vol["approved"]:
         conn = get_db()
         conn.execute("DELETE FROM volunteer_sessions WHERE token=?", (token,))
         conn.commit()
@@ -326,15 +326,31 @@ def api_volunteer_otp_verify():
         left = MAX_OTP_ATTEMPTS - rec["attempts"] - 1
         return jsonify({"ok": False, "error": f"Incorrect OTP. {left} attempt(s) remaining."}), 400
 
-    conn.execute("UPDATE otp_codes SET used=1 WHERE id=?", (rec["id"],))
     ts = now_ts()
-    existing = conn.execute("SELECT id FROM volunteers WHERE mobile=?", (mobile,)).fetchone()
+    existing = conn.execute("SELECT id, approved FROM volunteers WHERE mobile=?", (mobile,)).fetchone()
     if existing:
         vid = existing["id"]
+        if not existing["approved"]:
+            # Registration complete, but admin approval is required before portal access.
+            # Keep the OTP valid so the app can auto-complete login once approved.
+            conn.execute("UPDATE volunteers SET name=? WHERE id=?", (name, vid))
+            conn.commit(); conn.close()
+            return jsonify({"ok": True, "pending_approval": True,
+                            "volunteer": {"id": vid, "name": name, "mobile": mobile},
+                            "message": "Registration submitted. Waiting for admin approval in the admin portal."}), 202
         conn.execute("UPDATE volunteers SET name=?, last_login=? WHERE id=?", (name, ts, vid))
     else:
-        cur = conn.execute("INSERT INTO volunteers (name, mobile, last_login) VALUES (?, ?, ?)", (name, mobile, ts))
+        cur = conn.execute(
+            "INSERT INTO volunteers (name, mobile, last_login, approved) VALUES (?, ?, ?, 0)",
+            (name, mobile, ts),
+        )
         vid = cur.lastrowid
+        conn.commit(); conn.close()
+        return jsonify({"ok": True, "pending_approval": True,
+                        "volunteer": {"id": vid, "name": name, "mobile": mobile},
+                        "message": "Registration submitted. Waiting for admin approval in the admin portal."}), 202
+
+    conn.execute("UPDATE otp_codes SET used=1 WHERE id=?", (rec["id"],))
     token = secrets.token_urlsafe(32)
     expires = _dt(datetime.now() + timedelta(hours=SESSION_HOURS))
     conn.execute("DELETE FROM volunteer_sessions WHERE expires_at < ?", (ts,))
@@ -370,6 +386,68 @@ def api_volunteer_logout():
     resp = make_response(jsonify({"ok": True}))
     resp.delete_cookie(SESSION_COOKIE, path="/")
     return resp
+
+
+@volunteer_bp.route("/api/volunteer/otp/status")
+def api_volunteer_approval_status():
+    """Let a registered volunteer check whether admin has approved their account."""
+    mobile = normalize_mobile(request.args.get("mobile"))
+    if not (10 <= len(mobile) <= 15):
+        return jsonify({"ok": False, "error": "Invalid mobile number"}), 400
+    conn = get_db()
+    row = row_to_dict(conn.execute("SELECT id, name, mobile, approved FROM volunteers WHERE mobile=?", (mobile,)).fetchone())
+    conn.close()
+    if not row:
+        return jsonify({"ok": False, "error": "Registration not found"}), 404
+    return jsonify({"ok": True, "approved": bool(row["approved"]), "name": row["name"], "mobile": row["mobile"]})
+
+
+# -------------------- ADMIN VOLUNTEER APPROVALS --------------------
+@volunteer_bp.route("/volunteers")
+def admin_volunteers_page():
+    conn = get_db()
+    rows = rows_to_dicts(conn.execute(
+        """SELECT v.*, (SELECT COUNT(*) FROM volunteer_sessions s WHERE s.volunteer_id=v.id AND s.expires_at>=?) AS active_sessions,
+                  (SELECT COUNT(*) FROM challans c WHERE c.volunteer_mobile=v.mobile) AS challan_count
+           FROM volunteers v ORDER BY v.approved ASC, v.id DESC""",
+        (now_ts(),),
+    ).fetchall())
+    conn.close()
+    pending = sum(1 for r in rows if not r["approved"])
+    return render_template("volunteers.html", volunteers=rows, pending_count=pending, active_page="volunteers")
+
+
+@volunteer_bp.route("/api/volunteers")
+def api_admin_volunteers():
+    conn = get_db()
+    rows = rows_to_dicts(conn.execute(
+        """SELECT v.*, (SELECT COUNT(*) FROM challans c WHERE c.volunteer_mobile=v.mobile) AS challan_count
+           FROM volunteers v ORDER BY v.approved ASC, v.id DESC"""
+    ).fetchall())
+    conn.close()
+    return jsonify({"ok": True, "pending_count": sum(1 for r in rows if not r["approved"]),
+                    "volunteers": [{**r, "approved": bool(r["approved"])} for r in rows]})
+
+
+@volunteer_bp.route("/api/volunteers/<int:vol_id>/approve", methods=["POST"])
+def api_admin_approve_volunteer(vol_id):
+    data = request.get_json(force=True) or {}
+    approve = bool(data.get("approved", True))
+    conn = get_db()
+    row = conn.execute("SELECT id, name, mobile FROM volunteers WHERE id=?", (vol_id,)).fetchone()
+    if not row:
+        conn.close()
+        return jsonify({"ok": False, "error": "Volunteer not found"}), 404
+    ts = now_ts()
+    if approve:
+        conn.execute("UPDATE volunteers SET approved=1, approved_at=?, approved_by='Admin' WHERE id=?", (ts, vol_id))
+    else:
+        conn.execute("UPDATE volunteers SET approved=0, approved_at=NULL, approved_by='' WHERE id=?", (vol_id,))
+        conn.execute("DELETE FROM volunteer_sessions WHERE volunteer_id=?", (vol_id,))
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True, "id": vol_id, "approved": approve,
+                    "message": f"{row['name']} {'approved' if approve else 'access revoked'}"})
 
 
 # -------------------- VOLUNTEER READ-ONLY INVENTORY --------------------

@@ -125,8 +125,7 @@
                 </div>
               </div>
               <div class="d-flex gap-2 mb-3">
-                <button class="btn btn-nr-primary" id="outStartBtn" onclick="startOutScanner()"><i class="bi bi-camera-video me-1"></i>Start Scanner</button>
-                <button class="btn btn-outline-secondary" id="outStopBtn" onclick="stopOutScanner()" disabled><i class="bi bi-stop-circle me-1"></i>Stop</button>
+                <button class="btn btn-nr-primary" id="outStartBtn" onclick="startOutScanner()"><i class="bi bi-camera me-1"></i>Start Camera</button>
               </div>
               <label class="form-label small fw-semibold">Manual QR Entry (backup)</label>
               <div class="input-group mb-2">
@@ -198,8 +197,7 @@
                 </div>
               </div>
               <div class="d-flex gap-2 mb-3">
-                <button class="btn btn-nr-primary" id="retStartBtn" onclick="startRetScanner()"><i class="bi bi-camera-video me-1"></i>Start Scanner</button>
-                <button class="btn btn-outline-secondary" id="retStopBtn" onclick="stopRetScanner()" disabled><i class="bi bi-stop-circle me-1"></i>Stop</button>
+                <button class="btn btn-nr-primary" id="retStartBtn" onclick="startRetScanner()"><i class="bi bi-camera me-1"></i>Start Camera</button>
               </div>
               <label class="form-label small fw-semibold">Manual QR Entry (backup)</label>
               <div class="input-group mb-2">
@@ -409,7 +407,6 @@
     function scannerUi(type, running) {
       const pre = type === 'OUTWARD' ? 'out' : 'ret';
       document.getElementById(pre + 'StartBtn').disabled = running;
-      document.getElementById(pre + 'StopBtn').disabled = !running;
       document.getElementById(pre + 'ScannerPlaceholder').style.display = running ? 'none' : 'block';
     }
 
@@ -432,7 +429,7 @@
         if (!outScanner) outScanner = getScanner('OUTWARD');
         await outScanner.start();
         scannerUi('OUTWARD', true);
-        showScanStatus('outScanStatus', '<i class="bi bi-camera-video me-1"></i> Camera active - scan a device QR.', 'info');
+        showScanStatus('outScanStatus', '<i class="bi bi-camera me-1"></i> Camera active - scan a device QR.', 'info');
       } catch (err) {
         scannerUi('OUTWARD', false);
         showScanStatus('outScanStatus', `<i class="bi bi-x-circle me-1"></i> Camera error: ${escapeHtml(err.message || err)}. Use manual entry or HTTPS on mobile.`, 'error');
@@ -448,7 +445,7 @@
         if (!retScanner) retScanner = getScanner('RETURN');
         await retScanner.start();
         scannerUi('RETURN', true);
-        showScanStatus('retScanStatus', '<i class="bi bi-camera-video me-1"></i> Camera active - scan a device QR.', 'info');
+        showScanStatus('retScanStatus', '<i class="bi bi-camera me-1"></i> Camera active - scan a device QR.', 'info');
       } catch (err) {
         scannerUi('RETURN', false);
         showScanStatus('retScanStatus', `<i class="bi bi-x-circle me-1"></i> Camera error: ${escapeHtml(err.message || err)}. Use manual entry or HTTPS on mobile.`, 'error');

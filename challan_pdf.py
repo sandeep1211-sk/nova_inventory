@@ -4,11 +4,87 @@ Uses only standard PDF 1.4 text and vector drawing operators so it works on
 Railway / local Python without installing ReportLab or Pillow.
 """
 import io
+import os
+import struct
+import zlib
 
 PAGE_W = 595.28  # A4 portrait in points
 PAGE_H = 841.89
 MARGIN = 40
 CONTENT_W = PAGE_W - 2 * MARGIN
+DEFAULT_LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "images", "novarace_logo.png")
+
+
+def _paeth(a, b, c):
+    p = a + b - c
+    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+    if pa <= pb and pa <= pc:
+        return a
+    return b if pb <= pc else c
+
+
+def _png_to_rgb(path):
+    """Decode a non-interlaced 8-bit RGB/RGBA PNG to (width, height, rgb_bytes) over white."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("Not a PNG")
+    pos, idat, w, h, color_type = 8, [], 0, 0, 6
+    while pos + 8 <= len(data):
+        length = struct.unpack(">I", data[pos:pos + 4])[0]
+        ctype = data[pos + 4:pos + 8]
+        chunk = data[pos + 8:pos + 8 + length]
+        pos += 12 + length
+        if ctype == b"IHDR":
+            w, h, depth, color_type, _, _, interlace = struct.unpack(">IIBBBBB", chunk[:13])
+            if depth != 8 or interlace != 0 or color_type not in (2, 6):
+                raise ValueError("Unsupported PNG format")
+        elif ctype == b"IDAT":
+            idat.append(chunk)
+        elif ctype == b"IEND":
+            break
+    bpp = 4 if color_type == 6 else 3
+    raw = zlib.decompress(b"".join(idat))
+    stride = w * bpp
+    prev = bytearray(stride)
+    rgb = bytearray(w * h * 3)
+    p = 0
+    for row in range(h):
+        filt = raw[p]
+        p += 1
+        cur = bytearray(raw[p:p + stride])
+        p += stride
+        for i in range(stride):
+            a = cur[i - bpp] if i >= bpp else 0
+            b = prev[i]
+            c = prev[i - bpp] if i >= bpp else 0
+            if filt == 1:
+                cur[i] = (cur[i] + a) & 255
+            elif filt == 2:
+                cur[i] = (cur[i] + b) & 255
+            elif filt == 3:
+                cur[i] = (cur[i] + ((a + b) >> 1)) & 255
+            elif filt == 4:
+                cur[i] = (cur[i] + _paeth(a, b, c)) & 255
+            elif filt != 0:
+                raise ValueError("Unknown PNG filter")
+        out_off = row * w * 3
+        if bpp == 4:
+            for x in range(w):
+                s = x * 4
+                alpha = cur[s + 3]
+                if alpha == 255:
+                    rgb[out_off + x * 3: out_off + x * 3 + 3] = cur[s:s + 3]
+                elif alpha == 0:
+                    rgb[out_off + x * 3: out_off + x * 3 + 3] = b"\xff\xff\xff"
+                else:
+                    inv = 255 - alpha
+                    for k in range(3):
+                        rgb[out_off + x * 3 + k] = (cur[s + k] * alpha + 255 * inv) // 255
+        else:
+            rgb[out_off:out_off + w * 3] = cur
+        prev = cur
+    return w, h, bytes(rgb)
 
 
 def _esc(text):
@@ -42,8 +118,11 @@ class _Canvas:
         r, g, b = fill
         self.ops.append(f"{r:.3f} {g:.3f} {b:.3f} rg {x:.2f} {y:.2f} {w:.2f} {h:.2f} re f")
 
+    def image(self, x, y, w, h):
+        self.ops.append(f"q {w:.2f} 0 0 {h:.2f} {x:.2f} {y:.2f} cm /Im0 Do Q")
 
-def generate_challan_pdf(challan):
+
+def generate_challan_pdf(challan, logo_path=DEFAULT_LOGO):
     """Return PDF bytes for a challan dict (with `details` list of device dicts)."""
     details = challan.get("details") or []
     if isinstance(details, str):
@@ -58,6 +137,14 @@ def generate_challan_pdf(challan):
     row_h = 22
     rows_per_page = 20
 
+    logo_img = None
+    if logo_path and os.path.exists(logo_path):
+        try:
+            lw, lh, lrgb = _png_to_rgb(logo_path)
+            logo_img = (lw, lh, zlib.compress(lrgb, 9))
+        except Exception:
+            logo_img = None
+
     pages = []
     total_pages = max(1, (len(details) + rows_per_page - 1) // rows_per_page)
     for page_idx in range(total_pages):
@@ -65,11 +152,18 @@ def generate_challan_pdf(challan):
         y = PAGE_H - MARGIN
 
         if page_idx == 0:
-            c.text(MARGIN, y, "NOVARACE", 20, True, (0.06, 0.19, 0.39))
-            c.text(MARGIN, y - 18, "EQUIPMENT DELIVERY CHALLAN", 11, True, (0.35, 0.40, 0.48))
-            c.text(PAGE_W - MARGIN - 155, y - 4, f"Challan No: {_fit(challan.get('challan_no', ''), 24)}", 10, True)
-            c.text(PAGE_W - MARGIN - 155, y - 18, f"Date: {_fit(challan.get('created_at', ''), 24)}", 9)
-            y -= 42
+            if logo_img:
+                lw, lh, _ = logo_img
+                scale = min(145.0 / lw, 74.0 / lh)
+                c.image(MARGIN, y - lh * scale, lw * scale, lh * scale)
+                c.text(MARGIN + 160, y - 28, "EQUIPMENT DELIVERY CHALLAN", 13, True, (0.06, 0.19, 0.39))
+                c.text(MARGIN + 160, y - 46, "QR Equipment Inventory & Event Tracking", 8.5, color=(0.35, 0.40, 0.48))
+            else:
+                c.text(MARGIN, y, "NOVARACE", 20, True, (0.06, 0.19, 0.39))
+                c.text(MARGIN, y - 18, "EQUIPMENT DELIVERY CHALLAN", 11, True, (0.35, 0.40, 0.48))
+            c.text(PAGE_W - MARGIN - 165, y - 68, f"Challan No: {_fit(challan.get('challan_no', ''), 24)}", 10, True)
+            c.text(PAGE_W - MARGIN - 165, y - 82, f"Date: {_fit(challan.get('created_at', ''), 24)}", 9)
+            y -= 98
             c.line(MARGIN, y, PAGE_W - MARGIN, y, 1.2, (0.06, 0.19, 0.39))
             y -= 18
 
@@ -88,8 +182,14 @@ def generate_challan_pdf(challan):
                 y -= 17
             y -= 8
         else:
-            c.text(MARGIN, y, f"NOVARACE - DELIVERY CHALLAN (Continued) - {challan.get('challan_no', '')}", 11, True)
-            y -= 26
+            if logo_img:
+                lw, lh, _ = logo_img
+                scale = min(56.0 / lw, 28.0 / lh)
+                c.image(MARGIN, y - lh * scale, lw * scale, lh * scale)
+                c.text(MARGIN + 66, y - 16, f"NOVARACE - DELIVERY CHALLAN (Continued) - {challan.get('challan_no', '')}", 10, True)
+            else:
+                c.text(MARGIN, y, f"NOVARACE - DELIVERY CHALLAN (Continued) - {challan.get('challan_no', '')}", 11, True)
+            y -= 32
 
         # Table header
         c.rect(MARGIN, y - 20, CONTENT_W, 20, (0.06, 0.19, 0.39))
@@ -150,6 +250,14 @@ def generate_challan_pdf(challan):
 
     font1 = add_obj(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
     font2 = add_obj(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>")
+    img_id = None
+    if logo_img:
+        lw, lh, compressed = logo_img
+        stream = (
+            f"<< /Type /XObject /Subtype /Image /Width {lw} /Height {lh} /ColorSpace /DeviceRGB "
+            f"/BitsPerComponent 8 /Filter /FlateDecode /Length {len(compressed)} >>\nstream\n"
+        ).encode() + compressed + b"\nendstream"
+        img_id = add_obj(stream)
 
     page_ids = []
     content_ids = []
@@ -158,12 +266,13 @@ def generate_challan_pdf(challan):
         cid = add_obj(b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"endstream")
         content_ids.append(cid)
 
+    xobjects = f" /XObject << /Im0 {img_id} 0 R >>" if img_id else ""
     pages_id = len(objects) + len(pages) + 1
     for cid in content_ids:
         pid = add_obj(
             (
                 f"<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 {PAGE_W:.2f} {PAGE_H:.2f}] "
-                f"/Resources << /Font << /F1 {font1} 0 R /F2 {font2} 0 R >> >> /Contents {cid} 0 R >>"
+                f"/Resources << /Font << /F1 {font1} 0 R /F2 {font2} 0 R >>{xobjects} >> /Contents {cid} 0 R >>"
             ).encode()
         )
         page_ids.append(pid)

@@ -21,6 +21,17 @@ app.config["EXPORT_FOLDER"] = EXPORT_FOLDER
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
 app.register_blueprint(volunteer_bp)
 
+
+@app.context_processor
+def inject_pending_volunteers():
+    try:
+        conn = get_db()
+        count = conn.execute("SELECT COUNT(*) c FROM volunteers WHERE approved=0").fetchone()["c"]
+        conn.close()
+    except Exception:
+        count = 0
+    return {"pending_volunteers": count}
+
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs(EXPORT_FOLDER, exist_ok=True)
 

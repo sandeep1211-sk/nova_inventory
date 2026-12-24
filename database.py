@@ -115,7 +115,10 @@ def init_db():
             name TEXT NOT NULL,
             mobile TEXT NOT NULL UNIQUE,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-            last_login TEXT
+            last_login TEXT,
+            approved INTEGER NOT NULL DEFAULT 0,
+            approved_at TEXT,
+            approved_by TEXT DEFAULT ''
         );
 
         CREATE TABLE IF NOT EXISTS otp_codes (
@@ -168,6 +171,16 @@ def init_db():
     cols = {r["name"] for r in cur.execute("PRAGMA table_info(events)").fetchall()}
     if "owner_name" not in cols:
         cur.execute("ALTER TABLE events ADD COLUMN owner_name TEXT NOT NULL DEFAULT ''")
+
+    # Migration: volunteer admin-approval flag (pre-existing volunteers are grandfathered in)
+    vcols = {r["name"] for r in cur.execute("PRAGMA table_info(volunteers)").fetchall()}
+    if "approved" not in vcols:
+        cur.execute("ALTER TABLE volunteers ADD COLUMN approved INTEGER NOT NULL DEFAULT 0")
+        cur.execute("UPDATE volunteers SET approved=1")
+    if "approved_at" not in vcols:
+        cur.execute("ALTER TABLE volunteers ADD COLUMN approved_at TEXT")
+    if "approved_by" not in vcols:
+        cur.execute("ALTER TABLE volunteers ADD COLUMN approved_by TEXT DEFAULT ''")
 
     # Seed default branch if none
     cur.execute("SELECT COUNT(*) AS c FROM branches")

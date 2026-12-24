@@ -449,7 +449,9 @@ Go to **Reports & Excel → Reset Uploaded Data** (also linked in the sidebar as
 
 The main application is the **Admin Portal** (`/`). The **Volunteer Portal** is attached at `/volunteer` (linked from the admin sidebar). It shares the same SQLite database and uses the same equipment, events, allocations, and movement history.
 
-**Volunteer login:** Name + Mobile number → 6-digit OTP → Verify. No password.
+**Volunteer registration & login:** Name + Mobile number → 6-digit OTP → Verify. No password.
+**Admin approval is required:** after the volunteer verifies the OTP, their registration appears in the Admin Portal under **Volunteer Approvals** (`/volunteers`) with a **Pending** badge. Only after the admin clicks **Approve** can the volunteer enter the Volunteer Portal. The volunteer's login screen automatically checks approval every 5 seconds and signs them in as soon as it is granted; admin can **Revoke Access** anytime (which immediately ends active volunteer sessions).
+
 **After login, volunteers only see:**
 1. **Inventory Details** (read-only list with search and status filter)
 2. **Device Out Scan** (camera or manual QR)

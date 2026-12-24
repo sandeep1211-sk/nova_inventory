@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Volunteer Approvals - NovaRace{% endblock %}
+{% block page_title %}Volunteer Approvals{% endblock %}
+{% block page_subtitle %}Approve registered volunteers before they can access the Volunteer Portal{% endblock %}
+
+{% block content %}
+<div class="panel">
+  <div class="panel-header">
+    <div>
+      <h3 class="panel-title"><i class="bi bi-person-check-fill"></i> Registered Volunteers</h3>
+      <p class="panel-subtitle">Volunteers register with Name + Mobile + OTP; access starts only after you approve them</p>
+    </div>
+    <div class="d-flex gap-2">
+      <span class="badge-status upcoming" id="pendingBadge">{{ pending_count }} pending</span>
+      <a class="btn btn-nr-outline btn-sm-nr" href="/volunteer" target="_blank"><i class="bi bi-box-arrow-up-right me-1"></i>Volunteer Portal</a>
+      <button class="btn btn-nr-outline btn-sm-nr" onclick="loadVolunteers()"><i class="bi bi-arrow-clockwise"></i></button>
+    </div>
+  </div>
+  <div class="panel-body">
+    <div class="row g-2 mb-3">
+      <div class="col-md-6"><input class="form-control" id="vSearch" placeholder="Search name or mobile..." oninput="filterVolunteers()"></div>
+      <div class="col-md-3">
+        <select class="form-select" id="vStatus" onchange="filterVolunteers()">
+          <option value="">All</option><option value="pending">Pending Approval</option><option value="approved">Approved</option>
+        </select>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr><th>#</th><th>Name</th><th>Mobile</th><th>Registered</th><th>Last Login</th><th>Challans</th><th>Status</th><th>Action</th></tr>
+        </thead>
+        <tbody id="vBody">
+          {% for v in volunteers %}
+          <tr data-id="{{ v.id }}" data-status="{{ 'approved' if v.approved else 'pending' }}" data-search="{{ (v.name ~ ' ' ~ v.mobile)|lower }}">
+            <td>{{ loop.index }}</td>
+            <td class="fw-700">{{ v.name }}</td>
+            <td>+91 {{ v.mobile }}</td>
+            <td>{{ v.created_at }}</td>
+            <td>{{ v.last_login or '-' }}</td>
+            <td>{{ v.challan_count }}</td>
+            <td>{{ '<span class="badge-status completed">Approved</span>'|safe if v.approved else '<span class="badge-status upcoming">Pending</span>'|safe }}</td>
+            <td>
+              {% if v.approved %}
+              <button class="btn btn-outline-danger btn-sm-nr" onclick="setApproval({{ v.id }}, false)"><i class="bi bi-x-circle me-1"></i>Revoke Access</button>
+              {% else %}
+              <button class="btn btn-nr-primary btn-sm-nr" onclick="setApproval({{ v.id }}, true)"><i class="bi bi-check-circle me-1"></i>Approve</button>
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr class="empty-row"><td colspan="8">No volunteer registrations yet. Volunteers appear here after entering their name, mobile and OTP.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  function filterVolunteers() {
+    const q = (document.getElementById('vSearch').value || '').trim().toLowerCase();
+    const st = document.getElementById('vStatus').value;
+    document.querySelectorAll('#vBody tr[data-status]').forEach(tr => {
+      tr.style.display = ((!st || tr.dataset.status === st) && (!q || tr.dataset.search.includes(q))) ? '' : 'none';
+    });
+  }
+  async function loadVolunteers() {
+    try {
+      const res = await apiFetch('/api/volunteers');
+      document.getElementById('pendingBadge').textContent = res.pending_count + ' pending';
+      const body = document.getElementById('vBody');
+      if (!res.volunteers.length) {
+        body.innerHTML = '<tr class="empty-row"><td colspan="8">No volunteer registrations yet.</td></tr>';
+        return;
+      }
+      body.innerHTML = res.volunteers.map((v, i) => `
+        <tr data-id="${v.id}" data-status="${v.approved ? 'approved' : 'pending'}" data-search="${escapeHtml((v.name + ' ' + v.mobile).toLowerCase())}">
+          <td>${i + 1}</td>
+          <td class="fw-700">${escapeHtml(v.name)}</td>
+          <td>+91 ${escapeHtml(v.mobile)}</td>
+          <td>${escapeHtml(v.created_at || '-')}</td>
+          <td>${escapeHtml(v.last_login || '-')}</td>
+          <td>${v.challan_count || 0}</td>
+          <td>${v.approved ? '<span class="badge-status completed">Approved</span>' : '<span class="badge-status upcoming">Pending</span>'}</td>
+          <td>
+            ${v.approved
+              ? `<button class="btn btn-outline-danger btn-sm-nr" onclick="setApproval(${v.id}, false)"><i class="bi bi-x-circle me-1"></i>Revoke Access</button>`
+              : `<button class="btn btn-nr-primary btn-sm-nr" onclick="setApproval(${v.id}, true)"><i class="bi bi-check-circle me-1"></i>Approve</button>`}
+          </td>
+        </tr>`).join('');
+      filterVolunteers();
+    } catch (e) { showToast(e.message, 'error'); }
+  }
+  async function setApproval(id, approved) {
+    try {
+      const res = await apiFetch('/api/volunteers/' + id + '/approve', { method: 'POST', body: { approved } });
+      showToast(res.message, 'success');
+      await loadVolunteers();
+    } catch (e) { showToast(e.message, 'error'); }
+  }
+  filterVolunteers();
+</script>
+{% endblock %}
