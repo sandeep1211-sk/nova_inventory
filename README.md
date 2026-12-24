@@ -442,3 +442,29 @@ Go to **Reports & Excel → Reset Uploaded Data** (also linked in the sidebar as
 - `main.py` is the main entry file. `Procfile` / `railway.json` run Gunicorn (`gunicorn main:app --bind 0.0.0.0:$PORT`).
 - HTTPS is provided by Railway automatically, so mobile camera scanning works (allow camera permission on first scan).
 - `mobile_scanner.html` is also served at `https://<your-app>.up.railway.app/mobile-scanner`.
+
+---
+
+## Volunteer Portal (`/volunteer`)
+
+The main application is the **Admin Portal** (`/`). The **Volunteer Portal** is attached at `/volunteer` (linked from the admin sidebar). It shares the same SQLite database and uses the same equipment, events, allocations, and movement history.
+
+**Volunteer login:** Name + Mobile number → 6-digit OTP → Verify. No password.
+**After login, volunteers only see:**
+1. **Inventory Details** (read-only list with search and status filter)
+2. **Device Out Scan** (camera or manual QR)
+3. **Device Return Scan** (camera or manual QR, with return condition & notes)
+4. **Delivery Challan** generated after completing an Out/Return batch — **Print / Save as PDF**, **Download PDF**, **Download PNG**, and **Share** (WhatsApp).
+
+Admin can view all volunteer Delivery Challans under **Delivery Challans** (`/challans`).
+
+### OTP SMS setup (optional but recommended)
+By default (no SMS provider configured), the OTP is **displayed on the login screen** so you can test immediately. To send real SMS, set these environment variables in Railway → **Variables** (or in Windows environment before starting locally):
+
+| Provider | Variables |
+|---|---|
+| Twilio | `SMS_PROVIDER=twilio`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` |
+| MSG91 | `SMS_PROVIDER=msg91`, `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID` (optional) |
+| Custom gateway | `SMS_WEBHOOK_URL` (receives JSON `{mobile, name, otp, message}`) |
+
+If a configured provider fails, the OTP falls back to on-screen display so volunteers are never locked out. OTPs expire in 10 minutes, allow 5 attempts, and resend is limited to once per 30 seconds; volunteer sessions last 12 hours.

@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Volunteer Login - NovaRace</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <style>
+    body { min-height:100vh; background:linear-gradient(145deg,#0d1b2a 0%,#1b365d 55%,#0f243e 100%); font-family:Arial,sans-serif; }
+    .login-card { max-width:430px; border-radius:16px; box-shadow:0 18px 50px rgba(0,0,0,.35); border:0; }
+    .brand { width:170px; max-width:80%; display:block; margin:0 auto 12px; }
+    .btn-nr { background:#c8102e; border-color:#c8102e; color:#fff; font-weight:700; }
+    .btn-nr:hover { background:#a80d26; border-color:#a80d26; color:#fff; }
+    .otp-demo { background:#fff8e1; border:1px dashed #e0a800; border-radius:10px; padding:10px 12px; font-size:14px; }
+    .otp-demo b { font-size:22px; letter-spacing:4px; color:#8a5a00; cursor:pointer; }
+    .form-control, .form-label { font-size:15px; }
+    .step-dot { width:26px; height:26px; border-radius:50%; background:#e9eef5; color:#6b7685; display:inline-flex; align-items:center; justify-content:center; font-size:12px; font-weight:700; margin-right:6px; }
+    .step-dot.active { background:#c8102e; color:#fff; }
+  </style>
+</head>
+<body class="d-flex align-items-center justify-content-center p-3">
+  <div class="card login-card w-100">
+    <div class="card-body p-4 p-sm-5">
+      <img class="brand" src="{{ logo_data or url_for('static', filename='images/novarace_logo.png') }}" alt="NovaRace">
+      <div class="text-center mb-4">
+        <div class="fw-bold fs-5">Volunteer Portal</div>
+        <div class="text-muted small">Login with your name &amp; mobile number</div>
+      </div>
+
+      <div class="d-flex align-items-center mb-3 small">
+        <span class="step-dot active" id="dot1">1</span><span class="fw-semibold me-3">Your Details</span>
+        <span class="step-dot" id="dot2">2</span><span class="fw-semibold">Verify OTP</span>
+      </div>
+
+      <div id="step1">
+        <label class="form-label fw-semibold">Full Name</label>
+        <input type="text" class="form-control mb-3" id="volName" placeholder="Enter your name" autocomplete="name">
+        <label class="form-label fw-semibold">Mobile Number</label>
+        <div class="input-group mb-3">
+          <span class="input-group-text">+91</span>
+          <input type="tel" class="form-control" id="volMobile" placeholder="10-digit mobile number" inputmode="numeric" autocomplete="tel">
+        </div>
+        <button class="btn btn-nr w-100 py-2" id="sendOtpBtn" onclick="requestOtp()"><i class="bi bi-phone me-1"></i>Get OTP</button>
+      </div>
+
+      <div id="step2" style="display:none;">
+        <div class="small text-muted mb-2">OTP sent to <b id="showMobile">-</b> · <span id="showName">-</span></div>
+        <div class="otp-demo mb-3" id="demoOtpBox" style="display:none;">
+          <div>SMS not configured — your OTP (tap to fill):</div>
+          <b id="demoOtp" onclick="fillDemoOtp()">------</b>
+        </div>
+        <label class="form-label fw-semibold">Enter 6-digit OTP</label>
+        <input type="text" class="form-control form-control-lg text-center mb-3" id="volOtp" placeholder="000000" maxlength="6" inputmode="numeric" style="letter-spacing:8px;">
+        <button class="btn btn-nr w-100 py-2" id="verifyOtpBtn" onclick="verifyOtp()"><i class="bi bi-shield-check me-1"></i>Verify &amp; Continue</button>
+        <div class="d-flex justify-content-between mt-3 small">
+          <a href="#" onclick="resetSteps(event)"><i class="bi bi-arrow-left me-1"></i>Change details</a>
+          <a href="#" id="resendLink" onclick="requestOtp(event)">Resend OTP</a>
+        </div>
+      </div>
+
+      <div class="alert py-2 px-3 mt-3 mb-0 small d-none" id="loginMsg"></div>
+    </div>
+    <div class="card-footer bg-light text-center small text-muted py-2">
+      <a href="/" class="text-decoration-none"><i class="bi bi-shield-lock me-1"></i>Admin Portal</a>
+    </div>
+  </div>
+
+  <script>
+    function msg(text, type='danger') {
+      const el = document.getElementById('loginMsg');
+      el.className = 'alert py-2 px-3 mt-3 mb-0 small alert-' + (type === 'success' ? 'success' : type === 'warning' ? 'warning' : 'danger');
+      el.textContent = text;
+    }
+    function setBtn(btn, busy, text) {
+      if (busy) { btn.dataset.html = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>' + text; }
+      else { btn.disabled = false; if (btn.dataset.html) btn.innerHTML = btn.dataset.html; }
+    }
+    function resetSteps(e) {
+      if (e) e.preventDefault();
+      document.getElementById('step1').style.display = 'block';
+      document.getElementById('step2').style.display = 'none';
+      document.getElementById('dot1').className = 'step-dot active';
+      document.getElementById('dot2').className = 'step-dot';
+      document.getElementById('loginMsg').className = 'alert d-none';
+    }
+    function fillDemoOtp() { document.getElementById('volOtp').value = document.getElementById('demoOtp').textContent.trim(); }
+
+    async function requestOtp(e) {
+      if (e) e.preventDefault();
+      const name = document.getElementById('volName').value.trim();
+      const mobile = document.getElementById('volMobile').value.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
+      if (name.length < 2) { msg('Please enter your full name', 'warning'); return; }
+      if (mobile.length !== 10) { msg('Please enter a valid 10-digit mobile number', 'warning'); return; }
+      const btn = document.getElementById('sendOtpBtn');
+      setBtn(btn, true, 'Sending OTP...');
+      document.getElementById('loginMsg').className = 'alert d-none';
+      try {
+        const res = await fetch('/api/volunteer/otp/request', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({name, mobile})
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Could not send OTP');
+        document.getElementById('showMobile').textContent = '+91 ' + data.mobile;
+        document.getElementById('showName').textContent = data.name;
+        const demo = document.getElementById('demoOtpBox');
+        if (data.dev_otp) {
+          document.getElementById('demoOtp').textContent = data.dev_otp;
+          demo.style.display = 'block';
+          msg(data.message || 'OTP generated', 'warning');
+        } else {
+          demo.style.display = 'none';
+          msg(data.message || 'OTP sent to your mobile', 'success');
+        }
+        document.getElementById('step1').style.display = 'none';
+        document.getElementById('step2').style.display = 'block';
+        document.getElementById('dot1').className = 'step-dot';
+        document.getElementById('dot2').className = 'step-dot active';
+        document.getElementById('volOtp').value = '';
+        setTimeout(() => document.getElementById('volOtp').focus(), 150);
+      } catch (err) { msg(err.message); }
+      finally { setBtn(btn, false); }
+    }
+
+    async function verifyOtp() {
+      const name = document.getElementById('volName').value.trim();
+      const mobile = document.getElementById('volMobile').value.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
+      const otp = document.getElementById('volOtp').value.replace(/\D/g, '');
+      if (otp.length !== 6) { msg('Enter the 6-digit OTP', 'warning'); return; }
+      const btn = document.getElementById('verifyOtpBtn');
+      setBtn(btn, true, 'Verifying...');
+      document.getElementById('loginMsg').className = 'alert d-none';
+      try {
+        const res = await fetch('/api/volunteer/otp/verify', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({name, mobile, otp})
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'OTP verification failed');
+        window.location.href = '/volunteer/app';
+      } catch (err) { msg(err.message); setBtn(btn, false); }
+    }
+
+    document.getElementById('volOtp').addEventListener('keydown', e => { if (e.key === 'Enter') verifyOtp(); });
+    document.getElementById('volMobile').addEventListener('keydown', e => { if (e.key === 'Enter') requestOtp(); });
+  </script>
+</body>
+</html>

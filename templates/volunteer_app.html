@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Volunteer Portal - NovaRace</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/style.css') }}" rel="stylesheet">
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    .v-header { background:#0f2c52; color:#fff; border-radius:0 0 14px 14px; }
+    .v-logo { height:38px; width:auto; background:#fff; border-radius:6px; padding:3px 6px; }
+    .v-tab { flex:1 1 140px; border:1px solid #dce3ec; background:#fff; border-radius:10px; padding:10px 8px; font-weight:700; font-size:14px; color:#425066; }
+    .v-tab.active { background:#c8102e; border-color:#c8102e; color:#fff; }
+    .v-panel { display:none; }
+    .v-panel.active { display:block; }
+    .card { border:1px solid #e3e8ef; border-radius:12px; }
+    .scanner-box { min-height:200px; background:#f4f7fb; border:1px dashed #b9c6d8; border-radius:10px; overflow:hidden; position:relative; }
+    .scan-status { display:none; border-radius:8px; padding:9px 12px; font-size:14px; margin-top:10px; }
+    .scan-status.show { display:block; }
+    .scan-status.success { background:#e8f7ee; color:#166534; }
+    .scan-status.error { background:#fdeaea; color:#b02a37; }
+    .scan-status.info { background:#eaf1fb; color:#1e40af; }
+    .batch-row-rem { border:0; background:none; color:#c8102e; font-size:17px; }
+    .stat-chip { background:#eef3fa; border-radius:8px; padding:6px 10px; font-size:13px; }
+    .stat-chip b { color:#0f2c52; }
+    @media (max-width:600px) { .v-header { border-radius:0; } .card-body { padding:14px; } }
+  </style>
+</head>
+<body style="background:#f5f7fa;">
+  <div class="toast-container position-fixed top-0 end-0 p-3" id="toastContainer" style="z-index:2000;"></div>
+
+  <header class="v-header py-3 px-3 px-md-4">
+    <div class="container-fluid d-flex align-items-center justify-content-between gap-2 flex-wrap">
+      <div class="d-flex align-items-center gap-2">
+        <img class="v-logo" src="{{ logo_data or url_for('static', filename='images/novarace_logo.png') }}" alt="NovaRace">
+        <div>
+          <div class="fw-bold">Volunteer Portal</div>
+          <div class="small" style="color:#c7d6ea;">Equipment QR Operations</div>
+        </div>
+      </div>
+      <div class="d-flex align-items-center gap-3">
+        <div class="text-end small">
+          <div class="fw-bold">{{ volunteer.name }}</div>
+          <div style="color:#c7d6ea;">+91 {{ volunteer.mobile }}</div>
+        </div>
+        <button class="btn btn-sm btn-outline-light" onclick="logout()"><i class="bi bi-box-arrow-right me-1"></i>Logout</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container-fluid px-3 px-md-4 py-3" style="max-width:1200px;">
+    <div class="d-flex gap-2 flex-wrap mb-3">
+      <button class="v-tab active" data-tab="inventory" onclick="showTab('inventory')"><i class="bi bi-box-seam me-1"></i>Inventory Details</button>
+      <button class="v-tab" data-tab="out" onclick="showTab('out')"><i class="bi bi-qr-code-scan me-1"></i>Device Out Scan</button>
+      <button class="v-tab" data-tab="return" onclick="showTab('return')"><i class="bi bi-box-arrow-in-down me-1"></i>Device Return Scan</button>
+      <button class="v-tab" data-tab="challans" onclick="showTab('challans')"><i class="bi bi-receipt me-1"></i>My Challans <span class="badge bg-dark" id="myChallanCount">0</span></button>
+    </div>
+
+    <!-- Challan generated banner -->
+    <div class="card mb-3 d-none" id="challanDoneCard" style="border-color:#198754;background:#f2fbf6;">
+      <div class="card-body d-flex justify-content-between align-items-center gap-3 flex-wrap">
+        <div>
+          <div class="fw-bold text-success"><i class="bi bi-check-circle-fill me-1"></i>Delivery Challan Generated: <span id="doneChallanNo">-</span></div>
+          <div class="small text-muted" id="doneChallanMeta">-</div>
+        </div>
+        <div class="d-flex gap-2 flex-wrap">
+          <a class="btn btn-success btn-sm" id="doneOpenBtn" href="#" target="_blank"><i class="bi bi-printer me-1"></i>View / Print</a>
+          <button class="btn btn-outline-dark btn-sm" onclick="downloadDonePdf()"><i class="bi bi-file-earmark-pdf me-1"></i>PDF</button>
+          <button class="btn btn-outline-dark btn-sm" onclick="downloadDonePng()"><i class="bi bi-image me-1"></i>PNG</button>
+          <button class="btn btn-outline-dark btn-sm" onclick="shareDoneChallan()"><i class="bi bi-share me-1"></i>Share</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 1. INVENTORY -->
+    <section class="v-panel active" id="panel-inventory">
+      <div class="card">
+        <div class="card-body">
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+            <div>
+              <h5 class="mb-0 fw-bold"><i class="bi bi-box-seam me-1"></i>Inventory Details</h5>
+              <div class="small text-muted">Read-only view of all equipment</div>
+            </div>
+            <div class="d-flex gap-2 flex-wrap" id="inventoryStats"></div>
+          </div>
+          <div class="row g-2 mb-3">
+            <div class="col-md-8"><input class="form-control" id="invSearch" placeholder="Search Device ID, Name, QR Code, Category..." oninput="renderInventory()"></div>
+            <div class="col-md-4">
+              <select class="form-select" id="invStatus" onchange="renderInventory()">
+                <option value="">All Statuses</option>
+                <option>Available</option><option>At Event</option><option>Reserved</option>
+                <option>Under Maintenance</option><option>Damaged</option><option>Missing</option>
+              </select>
+            </div>
+          </div>
+          <div class="table-wrap" style="overflow-x:auto;">
+            <table class="table table-sm align-middle">
+              <thead><tr><th>#</th><th>Device ID</th><th>Device Name</th><th>Category</th><th>QR Code</th><th>Branch</th><th>Status</th><th>Assigned Event</th></tr></thead>
+              <tbody id="invBody"><tr><td colspan="8" class="text-center text-muted py-4">Loading inventory...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. OUTWARD SCAN -->
+    <section class="v-panel" id="panel-out">
+      <div class="row g-3">
+        <div class="col-lg-6">
+          <div class="card h-100">
+            <div class="card-body">
+              <h5 class="fw-bold mb-3"><i class="bi bi-qr-code-scan me-1"></i>Device Out Scan</h5>
+              <label class="form-label fw-semibold">Select Event <span class="text-danger">*</span></label>
+              <select class="form-select mb-3" id="outEvent" onchange="updateOutEventInfo()">
+                <option value="">-- Select an event --</option>
+              </select>
+              <div class="small mb-3 p-2 rounded" style="background:#eef3fa;" id="outEventInfo">Select an event to see its owner.</div>
+              <div class="scanner-box mb-3" id="outScannerBox">
+                <div id="outQrReader" style="width:100%;"></div>
+                <div class="text-center p-4" id="outScannerPlaceholder">
+                  <i class="bi bi-camera fs-2 text-muted"></i>
+                  <div class="small text-muted mt-1">Tap Start Scanner and point at a device QR</div>
+                </div>
+              </div>
+              <div class="d-flex gap-2 mb-3">
+                <button class="btn btn-nr-primary" id="outStartBtn" onclick="startOutScanner()"><i class="bi bi-camera-video me-1"></i>Start Scanner</button>
+                <button class="btn btn-outline-secondary" id="outStopBtn" onclick="stopOutScanner()" disabled><i class="bi bi-stop-circle me-1"></i>Stop</button>
+              </div>
+              <label class="form-label small fw-semibold">Manual QR Entry (backup)</label>
+              <div class="input-group mb-2">
+                <input class="form-control" id="outManualQr" placeholder="e.g. NR-UBD1" autocomplete="off">
+                <button class="btn btn-dark" id="outManualBtn" onclick="submitOutManual()">Issue</button>
+              </div>
+              <div class="scan-status" id="outScanStatus"></div>
+            </div>
+          </div>
+        </div>
+        <div class="col-lg-6">
+          <div class="card h-100">
+            <div class="card-body">
+              <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+                <div>
+                  <h5 class="fw-bold mb-0"><i class="bi bi-list-check me-1"></i>This Batch (Outward)</h5>
+                  <div class="small text-muted">Scanned devices for the Delivery Challan</div>
+                </div>
+                <span class="badge bg-primary fs-6" id="outBatchCount">0 devices</span>
+              </div>
+              <div class="table-wrap" style="overflow-x:auto; max-height:330px;">
+                <table class="table table-sm align-middle">
+                  <thead><tr><th>#</th><th>Device ID</th><th>Device Name</th><th>QR Code</th><th></th></tr></thead>
+                  <tbody id="outBatchBody"><tr><td colspan="5" class="text-center text-muted py-4">No devices scanned yet</td></tr></tbody>
+                </table>
+              </div>
+              <div class="d-flex gap-2 flex-wrap mt-3">
+                <button class="btn btn-success flex-grow-1" id="outFinishBtn" onclick="finishBatch('OUTWARD')"><i class="bi bi-receipt me-1"></i>Finish &amp; Generate Delivery Challan</button>
+                <button class="btn btn-outline-danger" onclick="clearBatch('OUTWARD')"><i class="bi bi-trash3 me-1"></i>Clear</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. RETURN SCAN -->
+    <section class="v-panel" id="panel-return">
+      <div class="row g-3">
+        <div class="col-lg-6">
+          <div class="card h-100">
+            <div class="card-body">
+              <h5 class="fw-bold mb-3"><i class="bi bi-box-arrow-in-down me-1"></i>Device Return Scan</h5>
+              <label class="form-label fw-semibold">Select Event <span class="text-danger">*</span></label>
+              <select class="form-select mb-2" id="retEvent" onchange="updateRetEventInfo()">
+                <option value="">-- Select an event --</option>
+              </select>
+              <div class="small mb-3 p-2 rounded" style="background:#eef3fa;" id="retEventInfo">Select the event the devices were issued to.</div>
+              <div class="row g-2 mb-3">
+                <div class="col-7">
+                  <label class="form-label small fw-semibold">Return Condition</label>
+                  <select class="form-select" id="retCondition">
+                    <option value="Available">Available / Good</option>
+                    <option value="Damaged">Damaged</option>
+                    <option value="Under Maintenance">Under Maintenance</option>
+                    <option value="Missing">Missing</option>
+                  </select>
+                </div>
+                <div class="col-5">
+                  <label class="form-label small fw-semibold">Notes (optional)</label>
+                  <input class="form-control" id="retNotes" placeholder="e.g. minor scratch">
+                </div>
+              </div>
+              <div class="scanner-box mb-3" id="retScannerBox">
+                <div id="retQrReader" style="width:100%;"></div>
+                <div class="text-center p-4" id="retScannerPlaceholder">
+                  <i class="bi bi-camera fs-2 text-muted"></i>
+                  <div class="small text-muted mt-1">Tap Start Scanner and point at a device QR</div>
+                </div>
+              </div>
+              <div class="d-flex gap-2 mb-3">
+                <button class="btn btn-nr-primary" id="retStartBtn" onclick="startRetScanner()"><i class="bi bi-camera-video me-1"></i>Start Scanner</button>
+                <button class="btn btn-outline-secondary" id="retStopBtn" onclick="stopRetScanner()" disabled><i class="bi bi-stop-circle me-1"></i>Stop</button>
+              </div>
+              <label class="form-label small fw-semibold">Manual QR Entry (backup)</label>
+              <div class="input-group mb-2">
+                <input class="form-control" id="retManualQr" placeholder="e.g. NR-UBD1" autocomplete="off">
+                <button class="btn btn-dark" id="retManualBtn" onclick="submitRetManual()">Return</button>
+              </div>
+              <div class="scan-status" id="retScanStatus"></div>
+            </div>
+          </div>
+        </div>
+        <div class="col-lg-6">
+          <div class="card h-100">
+            <div class="card-body">
+              <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+                <div>
+                  <h5 class="fw-bold mb-0"><i class="bi bi-list-check me-1"></i>This Batch (Return)</h5>
+                  <div class="small text-muted">Scanned devices for the Delivery Challan</div>
+                </div>
+                <span class="badge bg-primary fs-6" id="retBatchCount">0 devices</span>
+              </div>
+              <div class="table-wrap" style="overflow-x:auto; max-height:330px;">
+                <table class="table table-sm align-middle">
+                  <thead><tr><th>#</th><th>Device ID</th><th>Device Name</th><th>QR Code</th><th>Condition</th><th></th></tr></thead>
+                  <tbody id="retBatchBody"><tr><td colspan="6" class="text-center text-muted py-4">No devices scanned yet</td></tr></tbody>
+                </table>
+              </div>
+              <div class="d-flex gap-2 flex-wrap mt-3">
+                <button class="btn btn-success flex-grow-1" id="retFinishBtn" onclick="finishBatch('RETURN')"><i class="bi bi-receipt me-1"></i>Finish &amp; Generate Delivery Challan</button>
+                <button class="btn btn-outline-danger" onclick="clearBatch('RETURN')"><i class="bi bi-trash3 me-1"></i>Clear</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. MY CHALLANS -->
+    <section class="v-panel" id="panel-challans">
+      <div class="card">
+        <div class="card-body">
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <div>
+              <h5 class="mb-0 fw-bold"><i class="bi bi-receipt me-1"></i>My Delivery Challans</h5>
+              <div class="small text-muted">Challans you generated in this portal</div>
+            </div>
+            <button class="btn btn-outline-secondary btn-sm" onclick="loadMyChallans()"><i class="bi bi-arrow-clockwise me-1"></i>Refresh</button>
+          </div>
+          <div class="table-wrap" style="overflow-x:auto;">
+            <table class="table table-sm align-middle">
+              <thead><tr><th>Challan No</th><th>Date</th><th>Type</th><th>Event</th><th>Devices</th><th>Actions</th></tr></thead>
+              <tbody id="myChallansBody"><tr><td colspan="6" class="text-center text-muted py-4">Loading...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/scanner.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/challan.js') }}"></script>
+  <script>
+    const LOGO_DATA = {{ logo_data|tojson }};
+    let allDevices = [];
+    let allEvents = [];
+    let lastChallan = null;
+    const batches = { OUTWARD: [], RETURN: [] };
+    let outScanner = null, retScanner = null;
+    let scanBusy = { OUTWARD: false, RETURN: false };
+
+    function showTab(name) {
+      document.querySelectorAll('.v-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+      document.querySelectorAll('.v-panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + name));
+      if (name !== 'out') stopOutScanner();
+      if (name !== 'return') stopRetScanner();
+      if (name === 'challans') loadMyChallans();
+    }
+
+    async function logout() {
+      await fetch('/api/volunteer/logout', { method: 'POST' }).catch(() => {});
+      window.location.href = '/volunteer';
+    }
+
+    async function loadInventory() {
+      const res = await apiFetch('/api/volunteer/inventory');
+      allDevices = res.devices || [];
+      const c = res.counts || {};
+      document.getElementById('inventoryStats').innerHTML =
+        `<span class="stat-chip">Total <b>${res.total}</b></span>
+         <span class="stat-chip">Available <b>${c.Available || 0}</b></span>
+         <span class="stat-chip">At Event <b>${c['At Event'] || 0}</b></span>`;
+      renderInventory();
+    }
+
+    function renderInventory() {
+      const q = (document.getElementById('invSearch').value || '').trim().toLowerCase();
+      const st = document.getElementById('invStatus').value;
+      const rows = allDevices.filter(d =>
+        (!st || d.status === st) &&
+        (!q || [d.device_id, d.device_name, d.category, d.qr_code, d.branch_name, d.assigned_event]
+                .some(v => String(v || '').toLowerCase().includes(q)))
+      );
+      const body = document.getElementById('invBody');
+      if (!rows.length) { body.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-4">No matching devices</td></tr>'; return; }
+      body.innerHTML = rows.map((d, i) => `
+        <tr>
+          <td>${i + 1}</td>
+          <td class="fw-bold">${escapeHtml(d.device_id)}</td>
+          <td>${escapeHtml(d.device_name)}</td>
+          <td>${escapeHtml(d.category || '-')}</td>
+          <td><code class="inline">${escapeHtml(d.qr_code)}</code></td>
+          <td>${escapeHtml(d.branch_name || '-')}</td>
+          <td>${statusBadge(d.status)}</td>
+          <td>${escapeHtml(d.assigned_event || '-')}</td>
+        </tr>`).join('');
+    }
+
+    async function loadEvents() {
+      const res = await apiFetch('/api/volunteer/events');
+      allEvents = res.events || [];
+      const opts = '<option value="">-- Select an event --</option>' +
+        allEvents.map(e => `<option value="${e.id}">${escapeHtml(e.event_name)} (${escapeHtml(e.event_id)})</option>`).join('');
+      document.getElementById('outEvent').innerHTML = opts;
+      document.getElementById('retEvent').innerHTML = opts;
+    }
+
+    function eventInfoHtml(id) {
+      const ev = allEvents.find(e => String(e.id) === String(id));
+      if (!ev) return 'Select an event to see its owner.';
+      return `<b>${escapeHtml(ev.event_name)}</b> (${escapeHtml(ev.event_id)}) · Owner: <b>${escapeHtml(ev.owner_name || 'Not assigned')}</b> · ${escapeHtml(ev.event_date || '')}`;
+    }
+    function updateOutEventInfo() { document.getElementById('outEventInfo').innerHTML = eventInfoHtml(document.getElementById('outEvent').value); }
+    function updateRetEventInfo() { document.getElementById('retEventInfo').innerHTML = eventInfoHtml(document.getElementById('retEvent').value); }
+
+    function showScanStatus(id, message, type) {
+      const el = document.getElementById(id);
+      el.className = 'scan-status show ' + type;
+      el.innerHTML = message;
+    }
+
+    function renderBatch(type) {
+      const rows = batches[type];
+      const body = document.getElementById(type === 'OUTWARD' ? 'outBatchBody' : 'retBatchBody');
+      const count = document.getElementById(type === 'OUTWARD' ? 'outBatchCount' : 'retBatchCount');
+      count.textContent = rows.length + ' device' + (rows.length === 1 ? '' : 's');
+      if (!rows.length) {
+        body.innerHTML = `<tr><td colspan="${type === 'OUTWARD' ? 5 : 6}" class="text-center text-muted py-4">No devices scanned yet</td></tr>`;
+        return;
+      }
+      body.innerHTML = rows.map((d, i) => `
+        <tr>
+          <td>${i + 1}</td>
+          <td class="fw-bold">${escapeHtml(d.device_id)}</td>
+          <td>${escapeHtml(d.device_name)}</td>
+          <td><code class="inline">${escapeHtml(d.qr_code)}</code></td>
+          ${type === 'RETURN' ? `<td>${escapeHtml(d.status || '')}</td>` : ''}
+          <td><button class="batch-row-rem" title="Remove from batch" onclick="removeFromBatch('${type}', '${escapeHtml(d.qr_code)}')"><i class="bi bi-x-circle"></i></button></td>
+        </tr>`).join('');
+    }
+
+    function removeFromBatch(type, qr) {
+      batches[type] = batches[type].filter(d => d.qr_code.toLowerCase() !== qr.toLowerCase());
+      renderBatch(type);
+    }
+    function clearBatch(type) {
+      if (!batches[type].length) return;
+      if (confirm('Clear this batch of scanned devices?')) { batches[type] = []; renderBatch(type); }
+    }
+
+    async function processScan(type, qrText) {
+      if (scanBusy[type]) return;
+      const eventId = document.getElementById(type === 'OUTWARD' ? 'outEvent' : 'retEvent').value;
+      const statusEl = type === 'OUTWARD' ? 'outScanStatus' : 'retScanStatus';
+      if (!eventId) {
+        showScanStatus(statusEl, '<i class="bi bi-exclamation-triangle me-1"></i> Please select an event first.', 'error');
+        playBeep('error'); return;
+      }
+      scanBusy[type] = true;
+      try {
+        const body = { qr_code: qrText, event_id: Number(eventId) };
+        if (type === 'RETURN') {
+          body.return_status = document.getElementById('retCondition').value;
+          body.notes = document.getElementById('retNotes').value.trim();
+        }
+        const res = await apiFetch('/api/volunteer/scan/' + (type === 'OUTWARD' ? 'outward' : 'return'), { method: 'POST', body });
+        const dev = res.device;
+        if (!batches[type].some(d => d.qr_code.toLowerCase() === dev.qr_code.toLowerCase())) {
+          batches[type].push({
+            device_id: dev.device_id, device_name: dev.device_name,
+            category: dev.category || '', qr_code: dev.qr_code,
+            status: type === 'RETURN' ? (res.return_status || 'Available') : 'Issued'
+          });
+          renderBatch(type);
+        }
+        showScanStatus(statusEl, `<i class="bi bi-check-circle-fill me-1"></i> ${escapeHtml(res.message)}`, 'success');
+        playBeep('success');
+        await loadInventory();
+      } catch (err) {
+        showScanStatus(statusEl, `<i class="bi bi-x-circle-fill me-1"></i> ${escapeHtml(err.message)}`, 'error');
+        playBeep('error');
+      } finally {
+        setTimeout(() => { scanBusy[type] = false; }, 700);
+      }
+    }
+
+    function scannerUi(type, running) {
+      const pre = type === 'OUTWARD' ? 'out' : 'ret';
+      document.getElementById(pre + 'StartBtn').disabled = running;
+      document.getElementById(pre + 'StopBtn').disabled = !running;
+      document.getElementById(pre + 'ScannerPlaceholder').style.display = running ? 'none' : 'block';
+    }
+
+    function getScanner(type) {
+      const pre = type === 'OUTWARD' ? 'out' : 'ret';
+      const statusEl = pre + 'ScanStatus';
+      return new NovaScanner({
+        elementId: pre + 'QrReader',
+        onScan: (text) => processScan(type, text),
+        onError: () => {},
+        onAutoStop: () => scannerUi(type, false)
+      });
+    }
+
+    async function startOutScanner() {
+      if (!document.getElementById('outEvent').value) {
+        showScanStatus('outScanStatus', '<i class="bi bi-exclamation-triangle me-1"></i> Select an event before starting the camera.', 'error'); return;
+      }
+      try {
+        if (!outScanner) outScanner = getScanner('OUTWARD');
+        await outScanner.start();
+        scannerUi('OUTWARD', true);
+        showScanStatus('outScanStatus', '<i class="bi bi-camera-video me-1"></i> Camera active - scan a device QR.', 'info');
+      } catch (err) {
+        scannerUi('OUTWARD', false);
+        showScanStatus('outScanStatus', `<i class="bi bi-x-circle me-1"></i> Camera error: ${escapeHtml(err.message || err)}. Use manual entry or HTTPS on mobile.`, 'error');
+      }
+    }
+    async function stopOutScanner() { if (outScanner) await outScanner.stop(); scannerUi('OUTWARD', false); }
+
+    async function startRetScanner() {
+      if (!document.getElementById('retEvent').value) {
+        showScanStatus('retScanStatus', '<i class="bi bi-exclamation-triangle me-1"></i> Select an event before starting the camera.', 'error'); return;
+      }
+      try {
+        if (!retScanner) retScanner = getScanner('RETURN');
+        await retScanner.start();
+        scannerUi('RETURN', true);
+        showScanStatus('retScanStatus', '<i class="bi bi-camera-video me-1"></i> Camera active - scan a device QR.', 'info');
+      } catch (err) {
+        scannerUi('RETURN', false);
+        showScanStatus('retScanStatus', `<i class="bi bi-x-circle me-1"></i> Camera error: ${escapeHtml(err.message || err)}. Use manual entry or HTTPS on mobile.`, 'error');
+      }
+    }
+    async function stopRetScanner() { if (retScanner) await retScanner.stop(); scannerUi('RETURN', false); }
+
+    async function submitOutManual() {
+      const inp = document.getElementById('outManualQr');
+      if (!inp.value.trim()) return;
+      const qr = inp.value.trim(); inp.value = '';
+      await processScan('OUTWARD', qr);
+      inp.focus();
+    }
+    async function submitRetManual() {
+      const inp = document.getElementById('retManualQr');
+      if (!inp.value.trim()) return;
+      const qr = inp.value.trim(); inp.value = '';
+      await processScan('RETURN', qr);
+      inp.focus();
+    }
+
+    async function finishBatch(type) {
+      const eventId = document.getElementById(type === 'OUTWARD' ? 'outEvent' : 'retEvent').value;
+      const rows = batches[type];
+      if (!eventId) { showToast('Select an event first', 'warning'); return; }
+      if (!rows.length) { showToast('Scan at least one device before generating the challan', 'warning'); return; }
+      const btn = document.getElementById(type === 'OUTWARD' ? 'outFinishBtn' : 'retFinishBtn');
+      try {
+        setLoading(btn, true, 'Generating Challan...');
+        const res = await apiFetch('/api/volunteer/challans', {
+          method: 'POST',
+          body: { transaction_type: type, event_id: Number(eventId), qr_codes: rows.map(r => r.qr_code) }
+        });
+        lastChallan = res.challan;
+        document.getElementById('doneChallanNo').textContent = res.challan.challan_no;
+        document.getElementById('doneChallanMeta').textContent =
+          `${res.challan.event_name} (${res.challan.event_code}) · ${res.challan.device_count} devices · ${res.challan.transaction_type}`;
+        document.getElementById('doneOpenBtn').href = res.url;
+        document.getElementById('challanDoneCard').classList.remove('d-none');
+        batches[type] = [];
+        renderBatch(type);
+        showToast('Delivery Challan ' + res.challan.challan_no + ' generated!', 'success');
+        window.open(res.url, '_blank');
+        loadMyChallans();
+      } catch (err) { showToast(err.message, 'error'); }
+      finally { setLoading(btn, false); }
+    }
+
+    function downloadDonePdf() { if (lastChallan) window.location.href = challanPdfUrl(lastChallan.id, false); }
+    function downloadDonePng() { if (lastChallan) downloadChallanPng(lastChallan, LOGO_DATA, () => showToast('Challan PNG downloaded')); }
+    function shareDoneChallan() { if (lastChallan) shareChallan(lastChallan, LOGO_DATA, m => { if (m) showToast(m); }); }
+
+    async function loadMyChallans() {
+      try {
+        const res = await apiFetch('/api/volunteer/challans');
+        const rows = res.challans || [];
+        document.getElementById('myChallanCount').textContent = rows.length;
+        const body = document.getElementById('myChallansBody');
+        if (!rows.length) { body.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-4">No challans yet. Complete an Out or Return scan batch to generate one.</td></tr>'; return; }
+        body.innerHTML = rows.map(c => `
+          <tr>
+            <td class="fw-bold">${escapeHtml(c.challan_no)}</td>
+            <td>${escapeHtml(c.created_at)}</td>
+            <td>${escapeHtml(c.transaction_type)}</td>
+            <td>${escapeHtml(c.event_name)} (${escapeHtml(c.event_code)})</td>
+            <td>${c.device_count}</td>
+            <td>
+              <a class="btn btn-sm btn-outline-primary" href="/volunteer/challan/${c.id}" target="_blank"><i class="bi bi-printer"></i></a>
+              <a class="btn btn-sm btn-outline-dark" href="${challanPdfUrl(c.id, false)}"><i class="bi bi-file-earmark-pdf"></i></a>
+              <button class="btn btn-sm btn-outline-dark" onclick="downloadChallanById(${c.id})"><i class="bi bi-image"></i></button>
+            </td>
+          </tr>`).join('');
+      } catch (err) { console.error(err); }
+    }
+
+    async function downloadChallanById(id) {
+      const res = await apiFetch('/api/volunteer/challans/' + id);
+      await downloadChallanPng(res.challan, LOGO_DATA, () => showToast('Challan PNG downloaded'));
+    }
+
+    document.getElementById('outManualQr').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submitOutManual(); } });
+    document.getElementById('retManualQr').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submitRetManual(); } });
+    window.addEventListener('beforeunload', () => { if (outScanner) outScanner.stop(); if (retScanner) retScanner.stop(); });
+
+    Promise.all([loadInventory(), loadEvents(), loadMyChallans()]).catch(e => showToast('Load error: ' + e.message, 'error'));
+  </script>
+</body>
+</html>

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Delivery Challan {{ challan.challan_no }} - NovaRace</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <style>
+    body { background:#eef1f5; font-family:Arial,sans-serif; }
+    .sheet { max-width:900px; background:#fff; margin:18px auto; padding:36px 40px; box-shadow:0 8px 30px rgba(0,0,0,.10); }
+    .top-accent { height:6px; background:#0f2c52; margin:-36px -40px 28px; }
+    .brand-logo { width:170px; max-width:100%; }
+    .meta-label { font-size:11px; color:#667085; text-transform:uppercase; letter-spacing:.4px; }
+    .meta-val { font-size:14px; font-weight:600; color:#111827; }
+    .table thead th { background:#0f2c52; color:#fff; font-size:12px; border:0; padding:9px 10px; }
+    .table tbody td { font-size:12.5px; padding:8px 10px; border-color:#e4e9f0; }
+    .sig-line { border-top:1px solid #5a6675; margin-top:52px; padding-top:8px; font-size:12px; font-weight:700; color:#5a6675; }
+    @media print {
+      body { background:#fff; }
+      .no-print { display:none !important; }
+      .sheet { margin:0; padding:14mm 12mm; box-shadow:none; max-width:none; }
+      .top-accent { margin:-14mm -12mm 8mm; }
+      @page { size:A4 portrait; margin:0; }
+      .table tbody tr { page-break-inside:avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toast-container position-fixed top-0 end-0 p-3 no-print" id="toastContainer" style="z-index:2000;"></div>
+
+  <div class="no-print container-fluid py-2" style="max-width:900px;">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+      <a class="btn btn-outline-secondary btn-sm" href="{{ '/challans' if is_admin else '/volunteer/app' }}"><i class="bi bi-arrow-left me-1"></i>Back</a>
+      <div class="d-flex gap-2 flex-wrap">
+        <button class="btn btn-nr-primary btn-sm" onclick="window.print()"><i class="bi bi-printer me-1"></i>Print / Save as PDF</button>
+        <a class="btn btn-outline-dark btn-sm" href="{{ pdf_url }}"><i class="bi bi-file-earmark-pdf me-1"></i>Download PDF</a>
+        <button class="btn btn-outline-dark btn-sm" onclick="downloadPng()"><i class="bi bi-image me-1"></i>Download PNG</button>
+        <button class="btn btn-outline-dark btn-sm" onclick="shareChallan()"><i class="bi bi-share me-1"></i>Share</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="sheet" id="challanSheet">
+    <div class="top-accent"></div>
+    <div class="d-flex justify-content-between align-items-start flex-wrap gap-3">
+      <div>
+        <img class="brand-logo mb-2" src="{{ logo_data or url_for('static', filename='images/novarace_logo.png') }}" alt="NovaRace">
+        <div class="fw-bold" style="font-size:20px;color:#0f2c52;">EQUIPMENT DELIVERY CHALLAN</div>
+      </div>
+      <div class="text-end">
+        <div class="fw-bold" style="font-size:16px;">{{ challan.challan_no }}</div>
+        <div class="small text-muted">{{ challan.created_at }}</div>
+        <span class="badge mt-1" style="background:#0f2c52;">{{ challan.transaction_type }}</span>
+      </div>
+    </div>
+    <hr style="border-top:2px solid #0f2c52;opacity:1;">
+
+    <div class="row g-3 mb-3">
+      <div class="col-sm-6"><div class="meta-label">Event Name</div><div class="meta-val">{{ challan.event_name }}</div></div>
+      <div class="col-sm-6"><div class="meta-label">Event ID</div><div class="meta-val">{{ challan.event_code }}</div></div>
+      <div class="col-sm-6"><div class="meta-label">Event Owner</div><div class="meta-val">{{ challan.event_owner or '-' }}</div></div>
+      <div class="col-sm-6"><div class="meta-label">Volunteer</div><div class="meta-val">{{ challan.volunteer_name }} · +91 {{ challan.volunteer_mobile }}</div></div>
+      <div class="col-sm-6"><div class="meta-label">Branch</div><div class="meta-val">{{ challan.branch_name or '-' }}</div></div>
+      <div class="col-sm-6"><div class="meta-label">Total Devices</div><div class="meta-val">{{ challan.details|length }}</div></div>
+    </div>
+
+    <table class="table table-bordered align-middle">
+      <thead>
+        <tr><th style="width:40px;">#</th><th>Device ID</th><th>Device Name</th><th>Category</th><th>QR Code</th><th>{{ 'Condition' if challan.transaction_type == 'RETURN' else 'Status' }}</th></tr>
+      </thead>
+      <tbody>
+        {% for d in challan.details %}
+        <tr>
+          <td>{{ loop.index }}</td>
+          <td class="fw-bold">{{ d.device_id }}</td>
+          <td>{{ d.device_name }}</td>
+          <td>{{ d.category or '-' }}</td>
+          <td><code>{{ d.qr_code }}</code></td>
+          <td>{{ d.status or '-' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    <div class="fw-bold" style="font-size:14px;">Total Devices: {{ challan.details|length }}</div>
+
+    <div class="row">
+      <div class="col-sm-4"><div class="sig-line">Volunteer Signature</div></div>
+      <div class="col-sm-4"><div class="sig-line">Event Owner Signature</div></div>
+      <div class="col-sm-4"><div class="sig-line">Authorized Signatory</div></div>
+    </div>
+    <div class="small text-muted mt-4" style="font-size:11px;">Generated by NovaRace Volunteer Portal - QR Equipment Inventory &amp; Event Tracking</div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/challan.js') }}"></script>
+  <script>
+    const CHALLAN = {{ challan|tojson }};
+    const LOGO_DATA = {{ logo_data|tojson }};
+    function downloadPng() { downloadChallanPng(CHALLAN, LOGO_DATA, () => showToast('Challan PNG downloaded')); }
+    function shareChallan() { window.shareChallan(CHALLAN, LOGO_DATA, m => { if (m) showToast(m); }); }
+  </script>
+</body>
+</html>

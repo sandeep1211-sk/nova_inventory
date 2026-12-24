@@ -7,6 +7,7 @@ from werkzeug.utils import secure_filename
 from openpyxl import Workbook, load_workbook
 
 from database import get_db, init_db, now_ts, rows_to_dicts, row_to_dict, get_data_dir, is_persistent, DB_PATH
+from volunteer import volunteer_bp
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # In production (Railway), attach a Volume: DATA_DIR/RAILWAY_VOLUME_MOUNT_PATH is used automatically.
@@ -18,6 +19,7 @@ app = Flask(__name__)
 app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
 app.config["EXPORT_FOLDER"] = EXPORT_FOLDER
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
+app.register_blueprint(volunteer_bp)
 
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs(EXPORT_FOLDER, exist_ok=True)
@@ -1293,7 +1295,11 @@ def api_reset():
         conn.execute("DELETE FROM allocations")
         conn.execute("DELETE FROM devices")
         conn.execute("DELETE FROM events")
+        conn.execute("DELETE FROM challans")
+        conn.execute("DELETE FROM otp_codes")
+        conn.execute("DELETE FROM volunteer_sessions")
         if scope == "all":
+            conn.execute("DELETE FROM volunteers")
             conn.execute("DELETE FROM branches")
             conn.executemany(
                 "INSERT INTO branches (branch_name, location) VALUES (?, ?)",

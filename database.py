@@ -110,6 +110,51 @@ def init_db():
             created_at TEXT DEFAULT CURRENT_TIMESTAMP
         );
 
+        CREATE TABLE IF NOT EXISTS volunteers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            mobile TEXT NOT NULL UNIQUE,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            last_login TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS otp_codes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            mobile TEXT NOT NULL,
+            otp TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            used INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS volunteer_sessions (
+            token TEXT PRIMARY KEY,
+            volunteer_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            mobile TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            FOREIGN KEY (volunteer_id) REFERENCES volunteers(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS challans (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            challan_no TEXT NOT NULL UNIQUE,
+            transaction_type TEXT NOT NULL,
+            event_id INTEGER,
+            event_code TEXT DEFAULT '',
+            event_name TEXT DEFAULT '',
+            event_owner TEXT DEFAULT '',
+            volunteer_id INTEGER,
+            volunteer_name TEXT NOT NULL,
+            volunteer_mobile TEXT NOT NULL,
+            branch_name TEXT DEFAULT '',
+            device_count INTEGER NOT NULL DEFAULT 0,
+            details TEXT NOT NULL DEFAULT '[]',
+            created_at TEXT NOT NULL
+        );
+
         CREATE INDEX IF NOT EXISTS idx_devices_qr ON devices(qr_code);
         CREATE INDEX IF NOT EXISTS idx_devices_status ON devices(status);
         CREATE INDEX IF NOT EXISTS idx_allocations_device ON allocations(device_id);
