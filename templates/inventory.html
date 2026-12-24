@@ -165,11 +165,13 @@
         <div class="muted small mb-3" id="qrDeviceName">-</div>
         <div id="qrCodeHolder" class="d-flex justify-content-center p-2 bg-white border rounded"></div>
         <div class="mt-3"><code class="inline" id="qrCodeText">-</code></div>
-        <div class="form-text mt-2">Print or save this QR and stick it on the device. Scanning it updates the app instantly.</div>
+        <div class="form-text mt-2">For Bluetooth printer <b>SEZNIK</b>: pair it in your phone's Bluetooth, then tap <b>Send to WePrint</b> (or save the Label PNG and open it in the WePrint app). Scanning the printed QR updates the app instantly.</div>
       </div>
-      <div class="modal-footer justify-content-center">
-        <button type="button" class="btn btn-nr-outline" onclick="downloadQrPng()"><i class="bi bi-download me-1"></i>Download PNG</button>
-        <button type="button" class="btn btn-nr-primary" onclick="printQr()"><i class="bi bi-printer me-1"></i>Print</button>
+      <div class="modal-footer justify-content-center flex-wrap">
+        <button type="button" class="btn btn-nr-primary" onclick="shareLabelToPrinter()"><i class="bi bi-bluetooth me-1"></i>Send to WePrint</button>
+        <button type="button" class="btn btn-nr-outline" onclick="downloadLabelPng()"><i class="bi bi-download me-1"></i>Label PNG</button>
+        <button type="button" class="btn btn-nr-outline" onclick="downloadQrPng()"><i class="bi bi-qr-code me-1"></i>QR Only</button>
+        <button type="button" class="btn btn-nr-dark" onclick="printQr()"><i class="bi bi-printer me-1"></i>Print</button>
       </div>
     </div>
   </div>
@@ -422,16 +424,108 @@ function getQrImageSrc() {
   return null;
 }
 
-function downloadQrPng() {
-  if (!currentQrDevice) return;
-  const src = getQrImageSrc();
-  if (!src) { showToast('QR image not available', 'error'); return; }
+// High-contrast, high-resolution QR canvas (best for thermal/Bluetooth label printers)
+function renderQrCanvas(text, size) {
+  return new Promise((resolve, reject) => {
+    if (typeof QRCode === 'undefined') { reject(new Error('QR library unavailable (check internet)')); return; }
+    const tmp = document.createElement('div');
+    tmp.style.cssText = 'position:fixed;left:-99999px;top:0;';
+    document.body.appendChild(tmp);
+    new QRCode(tmp, {
+      text, width: size, height: size,
+      colorDark: '#000000', colorLight: '#ffffff',
+      correctLevel: QRCode.CorrectLevel.M
+    });
+    const srcCanvas = tmp.querySelector('canvas');
+    const out = document.createElement('canvas');
+    out.width = size; out.height = size;
+    const ctx = out.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, size, size);
+    const finish = () => { tmp.remove(); resolve(out); };
+    if (srcCanvas) {
+      ctx.drawImage(srcCanvas, 0, 0, size, size);
+      finish();
+    } else {
+      const img = tmp.querySelector('img');
+      if (!img) { tmp.remove(); reject(new Error('Could not render QR image')); return; }
+      img.onload = () => { ctx.drawImage(img, 0, 0, size, size); finish(); };
+      img.onerror = () => { tmp.remove(); reject(new Error('Could not render QR image')); };
+    }
+  });
+}
+
+// Black-on-white label with QR + Device ID (clean for 50x30mm / 58mm thermal printers)
+async function buildLabelCanvas() {
+  if (!currentQrDevice) return null;
+  const d = currentQrDevice;
+  const W = 600, H = 460, qrSize = 360;
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, W, H);
+  const qr = await renderQrCanvas(d.qr_code, qrSize);
+  ctx.drawImage(qr, (W - qrSize) / 2, 24);
+  ctx.fillStyle = '#000000';
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 38px Arial, sans-serif';
+  ctx.fillText(d.device_id, W / 2, 420);
+  ctx.font = '22px Arial, sans-serif';
+  ctx.fillText(d.qr_code, W / 2, 450);
+  return canvas;
+}
+
+function safeFileBase() {
+  return (currentQrDevice?.device_id || 'QR').replace(/[^A-Za-z0-9_-]/g, '_');
+}
+
+function canvasToBlob(canvas) {
+  return new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+}
+
+function saveBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = src;
-  a.download = 'QR_' + currentQrDevice.device_id.replace(/[^A-Za-z0-9_-]/g, '_') + '.png';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+async function downloadQrPng() {
+  if (!currentQrDevice) return;
+  try {
+    const qr = await renderQrCanvas(currentQrDevice.qr_code, 600);
+    saveBlob(await canvasToBlob(qr), 'QR_' + safeFileBase() + '.png');
+  } catch (e) { showToast(e.message, 'error'); }
+}
+
+async function downloadLabelPng() {
+  if (!currentQrDevice) return;
+  try {
+    const label = await buildLabelCanvas();
+    saveBlob(await canvasToBlob(label), 'Label_' + safeFileBase() + '.png');
+    showToast('Label saved. Open it in the WePrint app to print on SEZNIK.');
+  } catch (e) { showToast(e.message, 'error'); }
+}
+
+async function shareLabelToPrinter() {
+  if (!currentQrDevice) return;
+  try {
+    const label = await buildLabelCanvas();
+    const blob = await canvasToBlob(label);
+    const file = new File([blob], 'Label_' + safeFileBase() + '.png', { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] }) && navigator.share) {
+      try {
+        await navigator.share({ files: [file], title: 'Print QR - ' + currentQrDevice.device_id });
+        return;
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+      }
+    }
+    saveBlob(blob, 'Label_' + safeFileBase() + '.png');
+    showToast('Saved Label PNG. Open WePrint → select SEZNIK → pick this image from gallery.');
+  } catch (e) { showToast(e.message, 'error'); }
 }
 
 function printQr() {
@@ -440,13 +534,20 @@ function printQr() {
   if (!src) { showToast('QR image not available', 'error'); return; }
   const w = window.open('', '_blank', 'width=420,height=560');
   if (!w) { showToast('Pop-up blocked. Allow pop-ups to print.', 'warning'); return; }
-  const logoUrl = '/static/images/novarace_logo.png';
   w.document.write(`<!DOCTYPE html><html><head><title>QR - ${escapeHtml(currentQrDevice.device_id)}</title>
-    <style>body{font-family:Arial;text-align:center;padding:30px}.logo{width:180px;max-width:100%;margin:0 auto 10px;display:block}h2{margin:0 0 4px}p{margin:4px 0;color:#555}.qr{margin:18px auto;display:block}code{font-size:16px;font-weight:bold}</style>
-    </head><body><img class="logo" src="${logoUrl}" alt="NovaRace">
-    <h2>${escapeHtml(currentQrDevice.device_id)}</h2><p>${escapeHtml(currentQrDevice.device_name)}</p>
-    <img class="qr" src="${src}" width="260" height="260"><code>${escapeHtml(currentQrDevice.qr_code)}</code>
-    <script>window.onload=function(){setTimeout(function(){window.print()},250)}<\/script></body></html>`);
+    <style>
+      @page { size: 60mm 40mm; margin: 0; }
+      html, body { margin: 0; padding: 0; background: #fff; }
+      body { font-family: Arial, sans-serif; text-align: center; width: 60mm; height: 40mm; overflow: hidden; }
+      .qr { width: 30mm; height: 30mm; display: block; margin: 2mm auto 1mm; image-rendering: pixelated; }
+      .id { font-size: 14px; font-weight: bold; color: #000; line-height: 1.2; }
+      .code { font-size: 10px; color: #000; }
+    </style>
+    </head><body>
+    <img class="qr" src="${src}" alt="QR">
+    <div class="id">${escapeHtml(currentQrDevice.device_id)}</div>
+    <div class="code">${escapeHtml(currentQrDevice.qr_code)}</div>
+    <script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>`);
   w.document.close();
 }
 
