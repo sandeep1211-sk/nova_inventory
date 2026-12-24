@@ -520,7 +520,7 @@ def api_device_lookup():
     device = device_with_branch(conn, qr_code=qr)
     conn.close()
     if not device:
-        return jsonify({"ok": False, "error": "Device Not Found"}), 404
+        return jsonify({"ok": False, "error": f"Device Not Found (QR read: '{qr}')", "code": "NOT_FOUND", "qr_read": qr}), 404
     return jsonify({"ok": True, "device": device})
 
 
@@ -682,7 +682,7 @@ def api_scan_outward():
         device = device_with_branch(conn, qr_code=qr_code)
         if not device:
             conn.rollback(); conn.close()
-            return jsonify({"ok": False, "error": "Device Not Found", "code": "NOT_FOUND"}), 404
+            return jsonify({"ok": False, "error": f"Device Not Found (QR read: '{qr_code}')", "code": "NOT_FOUND", "qr_read": qr_code}), 404
 
         # Check active allocation
         active = conn.execute(
@@ -776,7 +776,7 @@ def api_scan_return():
         device = device_with_branch(conn, qr_code=qr_code)
         if not device:
             conn.rollback(); conn.close()
-            return jsonify({"ok": False, "error": "Device Not Found", "code": "NOT_FOUND"}), 404
+            return jsonify({"ok": False, "error": f"Device Not Found (QR read: '{qr_code}')", "code": "NOT_FOUND", "qr_read": qr_code}), 404
 
         active = conn.execute(
             """SELECT a.*, e.event_name, e.event_id AS event_code, e.id AS event_db_id

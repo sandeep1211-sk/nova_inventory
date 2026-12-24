@@ -165,7 +165,7 @@
         <div class="muted small mb-3" id="qrDeviceName">-</div>
         <div id="qrCodeHolder" class="d-flex justify-content-center p-2 bg-white border rounded"></div>
         <div class="mt-3"><code class="inline" id="qrCodeText">-</code></div>
-        <div class="form-text mt-2">For Bluetooth printer <b>SEZNIK</b>: pair it in your phone's Bluetooth, then tap <b>Send to WePrint</b> (or save the Label PNG and open it in the WePrint app). Scanning the printed QR updates the app instantly.</div>
+        <div class="form-text mt-2">For Bluetooth printer <b>SEZNIK</b>: pair it in your phone's Bluetooth, then tap <b>Send to WePrint</b> (or save the Label PNG and open it in the WePrint app). Print at <b>100% without "fit to page"</b> and <b>no dithering</b>. If scanning says "Device Not Found", make sure you are scanning on the <b>same server/database</b> where this device was created (PC and Railway have separate databases).</div>
       </div>
       <div class="modal-footer justify-content-center flex-wrap">
         <button type="button" class="btn btn-nr-primary" onclick="shareLabelToPrinter()"><i class="bi bi-bluetooth me-1"></i>Send to WePrint</button>
@@ -425,7 +425,7 @@ function getQrImageSrc() {
 }
 
 // High-contrast, high-resolution QR canvas (best for thermal/Bluetooth label printers)
-function renderQrCanvas(text, size) {
+function renderQrCanvas(text, size, level = 'Q') {
   return new Promise((resolve, reject) => {
     if (typeof QRCode === 'undefined') { reject(new Error('QR library unavailable (check internet)')); return; }
     const tmp = document.createElement('div');
@@ -434,7 +434,7 @@ function renderQrCanvas(text, size) {
     new QRCode(tmp, {
       text, width: size, height: size,
       colorDark: '#000000', colorLight: '#ffffff',
-      correctLevel: QRCode.CorrectLevel.M
+      correctLevel: QRCode.CorrectLevel[level] || QRCode.CorrectLevel.M
     });
     const srcCanvas = tmp.querySelector('canvas');
     const out = document.createElement('canvas');
@@ -459,20 +459,21 @@ function renderQrCanvas(text, size) {
 async function buildLabelCanvas() {
   if (!currentQrDevice) return null;
   const d = currentQrDevice;
-  const W = 600, H = 460, qrSize = 360;
+  const W = 640, H = 520, qrSize = 420;
   const canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, W, H);
-  const qr = await renderQrCanvas(d.qr_code, qrSize);
-  ctx.drawImage(qr, (W - qrSize) / 2, 24);
+  const qr = await renderQrCanvas(d.qr_code, qrSize, 'Q');
+  // Wide white quiet zone around the QR so thermal printers stay scannable
+  ctx.drawImage(qr, (W - qrSize) / 2, 20);
   ctx.fillStyle = '#000000';
   ctx.textAlign = 'center';
-  ctx.font = 'bold 38px Arial, sans-serif';
-  ctx.fillText(d.device_id, W / 2, 420);
-  ctx.font = '22px Arial, sans-serif';
-  ctx.fillText(d.qr_code, W / 2, 450);
+  ctx.font = 'bold 42px Arial, sans-serif';
+  ctx.fillText(d.device_id, W / 2, 474);
+  ctx.font = '24px Arial, sans-serif';
+  ctx.fillText(d.qr_code, W / 2, 508);
   return canvas;
 }
 
@@ -528,9 +529,13 @@ async function shareLabelToPrinter() {
   } catch (e) { showToast(e.message, 'error'); }
 }
 
-function printQr() {
+async function printQr() {
   if (!currentQrDevice) return;
-  const src = getQrImageSrc();
+  let src = getQrImageSrc();
+  try {
+    const qr = await renderQrCanvas(currentQrDevice.qr_code, 600, 'Q');
+    src = qr.toDataURL('image/png');
+  } catch (e) { /* fall back to preview image */ }
   if (!src) { showToast('QR image not available', 'error'); return; }
   const w = window.open('', '_blank', 'width=420,height=560');
   if (!w) { showToast('Pop-up blocked. Allow pop-ups to print.', 'warning'); return; }
