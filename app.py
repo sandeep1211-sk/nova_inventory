@@ -2,7 +2,7 @@ import os
 import re
 import sqlite3
 from datetime import datetime
-from flask import Flask, render_template, request, jsonify, send_file
+from flask import Flask, after_this_request, render_template, request, jsonify, send_file
 from werkzeug.utils import secure_filename
 from openpyxl import Workbook, load_workbook
 
@@ -1277,10 +1277,42 @@ def api_status():
         "allocations": conn.execute("SELECT COUNT(*) c FROM allocations").fetchone()["c"],
         "movements": conn.execute("SELECT COUNT(*) c FROM movement_history").fetchone()["c"],
         "branches": conn.execute("SELECT COUNT(*) c FROM branches").fetchone()["c"],
+        "volunteers": conn.execute("SELECT COUNT(*) c FROM volunteers").fetchone()["c"],
+        "challans": conn.execute("SELECT COUNT(*) c FROM challans").fetchone()["c"],
     }
     conn.close()
     return jsonify({"ok": True, "counts": counts, "persistent": is_persistent(),
-                    "database": os.path.basename(DB_PATH)})
+                    "database": os.path.basename(DB_PATH),
+                    "data_dir": DATA_DIR,
+                    "db_path": DB_PATH,
+                    "volume_mount": os.environ.get("RAILWAY_VOLUME_MOUNT_PATH") or ""})
+
+
+@app.route("/api/backup/db")
+def api_backup_db():
+    """Download a consistent live copy of the SQLite database (safe online backup)."""
+    import tempfile
+
+    src = get_db()
+    fd, tmp_path = tempfile.mkstemp(prefix="novarace_backup_", suffix=".db")
+    os.close(fd)
+    try:
+        dst = sqlite3.connect(tmp_path)
+        src.backup(dst)
+        dst.close()
+    finally:
+        src.close()
+
+    @after_this_request
+    def remove_temp(response):
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        return response
+
+    filename = "novarace_backup_" + datetime.now().strftime("%Y%m%d_%H%M%S") + ".db"
+    return send_file(tmp_path, mimetype="application/x-sqlite3", as_attachment=True, download_name=filename)
 
 
 @app.route("/api/reset", methods=["POST"])

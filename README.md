@@ -422,15 +422,26 @@ git push -u origin main
 4. Wait for deploy to finish, then click **Generate Domain** under **Settings → Networking**
 5. Open `https://<your-app>.up.railway.app` on PC and mobile — works immediately
 
-### Step 4 (IMPORTANT): Persistent SQLite database on Railway
-Railway's filesystem resets on redeploy **unless you attach a Volume** (one-time setup):
-1. In your Railway project → **+ New** → **Volume** → name `data`, mount path `/data`
-2. Attach that Volume to your web service (Mount Path `/data`)
-3. Redeploy
+### Step 4 (IMPORTANT): Persistent SQLite database on Railway — do this ONCE
+Railway rebuilds the app container on every deploy, so files inside the code folder are lost. A **Volume** is permanent storage that stays attached across deploys.
 
-That's it — Railway automatically sets `RAILWAY_VOLUME_MOUNT_PATH=/data`, and NovaRace stores `inventory.db` there. (You can also set `DB_PATH=/data/inventory.db` explicitly if you prefer.)
+**Railway Dashboard (one-time):**
+1. Open your Railway project → click **+ New** → **Volume** → name it `data`.
+2. Click **Attach** → choose your web service → **Mount Path** = `/data`.
+3. Redeploy (or it redeploys automatically).
 
-Now your uploaded equipment, events, owners, allocations, and movement history **survive every deploy/restart**. Check the **Persistent Storage** badge on **Reports & Excel → Reset Uploaded Data**; it shows your saved counts. To back up, use the Excel export buttons there.
+**Or with Railway CLI:**
+```cmd
+railway volume add
+railway volume attach
+```
+Choose mount path `/data` when prompted.
+
+That's it — Railway automatically sets `RAILWAY_VOLUME_MOUNT_PATH=/data`, and the app writes `inventory.db` (plus uploads/exports) to `/data`. `init_db()` only creates missing tables and adds missing columns; it **never deletes rows**, and the `.db` file is excluded from Git (`.gitignore`), so `git push` / GitHub auto-deploys never overwrite your data.
+
+**Confirm it worked:** open **Reports & Excel → Reset Uploaded Data**. The badge must say **Persistent Storage · /data/inventory.db** with your saved equipment/event counts. If it says **Local Storage**, the Volume is not attached yet.
+
+**Backup anytime:** on the same panel click **Backup Full Database** to download a consistent copy of `inventory.db` (or use the Excel exports). Keep that file safe locally.
 
 ### Reset Uploaded Data (when you want a clean slate)
 Go to **Reports & Excel → Reset Uploaded Data** (also linked in the sidebar as **Reset Data**):

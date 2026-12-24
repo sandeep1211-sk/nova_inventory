@@ -151,6 +151,7 @@
       </div>
       <div class="col-lg-6 d-flex gap-2 flex-wrap justify-content-lg-end">
         <button class="btn btn-nr-outline" onclick="exportInventory()"><i class="bi bi-download me-1"></i>Backup Devices</button>
+        <button class="btn btn-nr-outline" onclick="downloadDbBackup()"><i class="bi bi-hdd-fill me-1"></i>Backup Full Database</button>
         <button class="btn btn-nr-outline" onclick="openResetModal('uploaded')"><i class="bi bi-trash3 me-1"></i>Reset Events &amp; Equipment</button>
         <button class="btn btn-outline-danger" onclick="openResetModal('all')"><i class="bi bi-exclamation-octagon me-1"></i>Full Reset</button>
       </div>
@@ -255,6 +256,11 @@ function exportInventory() {
   window.location.href = '/api/export/devices';
 }
 
+function downloadDbBackup() {
+  window.location.href = '/api/backup/db';
+  showToast('Downloading full database backup...', 'info');
+}
+
 let resetScope = 'uploaded';
 
 async function loadStatus() {
@@ -265,7 +271,7 @@ async function loadStatus() {
   const badge = document.getElementById('storageBadge');
   if (s.persistent) {
     badge.className = 'badge-status ongoing';
-    badge.innerHTML = '<i class="bi bi-hdd-fill me-1"></i>Persistent Storage · ' + escapeHtml(s.database || 'inventory.db');
+    badge.innerHTML = '<i class="bi bi-hdd-fill me-1"></i>Persistent Storage · ' + escapeHtml(s.db_path || s.database || 'inventory.db');
   } else {
     badge.className = 'badge-status upcoming';
     badge.innerHTML = '<i class="bi bi-exclamation-circle me-1"></i>Local Storage (attach Railway Volume for persistence)';
