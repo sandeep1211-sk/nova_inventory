@@ -423,14 +423,20 @@ git push -u origin main
 5. Open `https://<your-app>.up.railway.app` on PC and mobile — works immediately
 
 ### Step 4 (IMPORTANT): Persistent SQLite database on Railway
-Railway's filesystem resets on redeploy unless you attach a Volume:
+Railway's filesystem resets on redeploy **unless you attach a Volume** (one-time setup):
 1. In your Railway project → **+ New** → **Volume** → name `data`, mount path `/data`
-2. Go to your service → **Variables** → add:
-   - `DATA_DIR` = `/data`
-   - `DB_PATH` = `/data/inventory.db`
-3. Redeploy (Railway auto-redeploys when variables change)
+2. Attach that Volume to your web service (Mount Path `/data`)
+3. Redeploy
 
-Now your inventory, events, allocations, and movement history survive restarts/redeploys. To back up, download `inventory.db` from the Railway Volume or use the Excel export pages.
+That's it — Railway automatically sets `RAILWAY_VOLUME_MOUNT_PATH=/data`, and NovaRace stores `inventory.db` there. (You can also set `DB_PATH=/data/inventory.db` explicitly if you prefer.)
+
+Now your uploaded equipment, events, owners, allocations, and movement history **survive every deploy/restart**. Check the **Persistent Storage** badge on **Reports & Excel → Reset Uploaded Data**; it shows your saved counts. To back up, use the Excel export buttons there.
+
+### Reset Uploaded Data (when you want a clean slate)
+Go to **Reports & Excel → Reset Uploaded Data** (also linked in the sidebar as **Reset Data**):
+- **Reset Events & Equipment** — deletes all equipment, events, allocations and movement history; keeps Branches.
+- **Full Reset** — also clears custom branches and restores the two default branches.
+- Both require typing `RESET` in the confirmation box. Normal deploys **never** delete data.
 
 ### Notes
 - `main.py` is the main entry file. `Procfile` / `railway.json` run Gunicorn (`gunicorn main:app --bind 0.0.0.0:$PORT`).

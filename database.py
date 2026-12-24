@@ -3,8 +3,22 @@ import os
 from datetime import datetime
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-# On Railway, mount a Volume at /data and set DB_PATH=/data/inventory.db for persistence.
-DATA_DIR = os.environ.get("DATA_DIR") or os.path.join(BASE_DIR, "instance")
+
+
+def get_data_dir():
+    """Persistent data folder. Railway sets RAILWAY_VOLUME_MOUNT_PATH automatically when a Volume is mounted."""
+    return (
+        os.environ.get("DATA_DIR")
+        or os.environ.get("RAILWAY_VOLUME_MOUNT_PATH")
+        or os.path.join(BASE_DIR, "instance")
+    )
+
+
+def is_persistent():
+    return bool(os.environ.get("DB_PATH") or os.environ.get("DATA_DIR") or os.environ.get("RAILWAY_VOLUME_MOUNT_PATH"))
+
+
+DATA_DIR = get_data_dir()
 DB_PATH = os.environ.get("DB_PATH") or os.path.join(DATA_DIR, "inventory.db")
 
 

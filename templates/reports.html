@@ -33,7 +33,7 @@
           <div class="d-flex justify-content-between align-items-start gap-2 flex-wrap mb-2">
             <div>
               <div class="fw-700 mb-1">Event Master Import</div>
-              <div class="muted" style="font-size:12px;">Columns: Event ID, Event Name, Event Date, Location, Status</div>
+              <div class="muted" style="font-size:12px;">Columns: Event ID, Event Name, Event Date, Location, Status, Owner · Re-uploading an existing Event ID updates it</div>
             </div>
             <a class="btn btn-nr-outline btn-sm-nr" href="/api/template/events"><i class="bi bi-download me-1"></i>Template</a>
           </div>
@@ -133,6 +133,52 @@
     </div>
   </div>
 </div>
+
+<!-- Reset / Data Safety -->
+<div class="panel section-gap" id="resetData" style="border-color:#f2c7c7;">
+  <div class="panel-header">
+    <div>
+      <h3 class="panel-title" style="color:#b02a37;"><i class="bi bi-exclamation-triangle-fill"></i> Reset Uploaded Data</h3>
+      <p class="panel-subtitle">Your data is kept safe across normal deploys. Use this only to clear uploaded equipment and events before a fresh upload.</p>
+    </div>
+    <span class="badge-status ongoing" id="storageBadge"><i class="bi bi-hdd-fill me-1"></i>Checking storage...</span>
+  </div>
+  <div class="panel-body">
+    <div class="row g-3 align-items-center">
+      <div class="col-lg-6">
+        <div class="muted small" id="statusCounts">Loading saved data counts...</div>
+        <div class="form-text mt-1">Deletes all Equipment, Events, Allocations and Movement History. Branches are kept. Export a backup first if needed.</div>
+      </div>
+      <div class="col-lg-6 d-flex gap-2 flex-wrap justify-content-lg-end">
+        <button class="btn btn-nr-outline" onclick="exportInventory()"><i class="bi bi-download me-1"></i>Backup Devices</button>
+        <button class="btn btn-nr-outline" onclick="openResetModal('uploaded')"><i class="bi bi-trash3 me-1"></i>Reset Events &amp; Equipment</button>
+        <button class="btn btn-outline-danger" onclick="openResetModal('all')"><i class="bi bi-exclamation-octagon me-1"></i>Full Reset</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Reset Confirmation Modal -->
+<div class="modal fade" id="resetModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title text-danger"><i class="bi bi-exclamation-triangle-fill me-1"></i>Confirm Data Reset</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <p class="fw-700 mb-1" id="resetScopeText">This will permanently delete all uploaded equipment and events.</p>
+        <p class="muted small">Allocations and movement history will also be cleared. This cannot be undone.</p>
+        <label class="form-label mt-3">Type <b>RESET</b> to confirm</label>
+        <input type="text" class="form-control" id="resetConfirmInput" placeholder="RESET" autocomplete="off">
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-nr-outline" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-danger" id="confirmResetBtn" onclick="confirmReset()"><i class="bi bi-trash3 me-1"></i>Delete Data</button>
+      </div>
+    </div>
+  </div>
+</div>
 {% endblock %}
 
 {% block scripts %}
@@ -205,8 +251,58 @@ function exportSelectedEvent() {
   window.location.href = '/api/export/event-report/' + id;
 }
 
+function exportInventory() {
+  window.location.href = '/api/export/devices';
+}
+
+let resetScope = 'uploaded';
+
+async function loadStatus() {
+  const s = await apiFetch('/api/status');
+  const c = s.counts || {};
+  document.getElementById('statusCounts').innerHTML =
+    `<b>${c.devices || 0}</b> equipment &nbsp;|&nbsp; <b>${c.events || 0}</b> events &nbsp;|&nbsp; <b>${c.allocations || 0}</b> allocations &nbsp;|&nbsp; <b>${c.movements || 0}</b> movements &nbsp;|&nbsp; <b>${c.branches || 0}</b> branches`;
+  const badge = document.getElementById('storageBadge');
+  if (s.persistent) {
+    badge.className = 'badge-status ongoing';
+    badge.innerHTML = '<i class="bi bi-hdd-fill me-1"></i>Persistent Storage · ' + escapeHtml(s.database || 'inventory.db');
+  } else {
+    badge.className = 'badge-status upcoming';
+    badge.innerHTML = '<i class="bi bi-exclamation-circle me-1"></i>Local Storage (attach Railway Volume for persistence)';
+  }
+}
+
+function openResetModal(scope) {
+  resetScope = scope;
+  document.getElementById('resetConfirmInput').value = '';
+  document.getElementById('resetScopeText').textContent = scope === 'all'
+    ? 'Full Reset: deletes all equipment, events, allocations, movement history, and custom branches.'
+    : 'This will permanently delete all uploaded equipment and events (allocations and movement history too). Branches are kept.';
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('resetModal')).show();
+  setTimeout(() => document.getElementById('resetConfirmInput').focus(), 300);
+}
+
+async function confirmReset() {
+  const txt = document.getElementById('resetConfirmInput').value.trim().toUpperCase();
+  if (txt !== 'RESET') { showToast('Type RESET exactly to confirm', 'warning'); return; }
+  const btn = document.getElementById('confirmResetBtn');
+  try {
+    setLoading(btn, true, 'Deleting...');
+    const res = await apiFetch('/api/reset', { method: 'POST', body: { confirm: 'RESET', scope: resetScope } });
+    bootstrap.Modal.getInstance(document.getElementById('resetModal')).hide();
+    const d = res.deleted || {};
+    showToast(`Reset complete: ${d.devices || 0} equipment and ${d.events || 0} events deleted`);
+    await Promise.all([loadEvents(), loadStatus()]);
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    setLoading(btn, false);
+  }
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   loadEvents().catch(e => showToast('Failed to load events: ' + e.message, 'error'));
+  loadStatus().catch(e => showToast('Failed to load status: ' + e.message, 'error'));
 });
 </script>
 {% endblock %}

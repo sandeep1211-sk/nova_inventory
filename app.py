@@ -6,17 +6,13 @@ from flask import Flask, render_template, request, jsonify, send_file
 from werkzeug.utils import secure_filename
 from openpyxl import Workbook, load_workbook
 
-from database import get_db, init_db, now_ts, rows_to_dicts, row_to_dict
+from database import get_db, init_db, now_ts, rows_to_dicts, row_to_dict, get_data_dir, is_persistent, DB_PATH
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-# In production (Railway), set DATA_DIR=/data and DB_PATH=/data/inventory.db to use a persistent Volume.
-DATA_DIR = os.environ.get("DATA_DIR")
-UPLOAD_FOLDER = os.environ.get("UPLOAD_FOLDER") or (
-    os.path.join(DATA_DIR, "uploads") if DATA_DIR else os.path.join(BASE_DIR, "uploads")
-)
-EXPORT_FOLDER = os.environ.get("EXPORT_FOLDER") or (
-    os.path.join(DATA_DIR, "exports") if DATA_DIR else os.path.join(BASE_DIR, "exports")
-)
+# In production (Railway), attach a Volume: DATA_DIR/RAILWAY_VOLUME_MOUNT_PATH is used automatically.
+DATA_DIR = get_data_dir()
+UPLOAD_FOLDER = os.environ.get("UPLOAD_FOLDER") or os.path.join(DATA_DIR, "uploads")
+EXPORT_FOLDER = os.environ.get("EXPORT_FOLDER") or os.path.join(DATA_DIR, "exports")
 
 app = Flask(__name__)
 app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
@@ -1255,6 +1251,61 @@ def template_event_owners():
         {"Event ID": "EVT002", "Owner": "Priya Sharma"},
     ]
     return export_excel(headers, rows, "event_owners_template.xlsx")
+
+
+# -------------------- STATUS & RESET --------------------
+@app.route("/api/status")
+def api_status():
+    """Show saved data counts and whether persistent storage is active."""
+    conn = get_db()
+    counts = {
+        "devices": conn.execute("SELECT COUNT(*) c FROM devices").fetchone()["c"],
+        "events": conn.execute("SELECT COUNT(*) c FROM events").fetchone()["c"],
+        "allocations": conn.execute("SELECT COUNT(*) c FROM allocations").fetchone()["c"],
+        "movements": conn.execute("SELECT COUNT(*) c FROM movement_history").fetchone()["c"],
+        "branches": conn.execute("SELECT COUNT(*) c FROM branches").fetchone()["c"],
+    }
+    conn.close()
+    return jsonify({"ok": True, "counts": counts, "persistent": is_persistent(),
+                    "database": os.path.basename(DB_PATH)})
+
+
+@app.route("/api/reset", methods=["POST"])
+def api_reset():
+    """Delete all uploaded equipment and events (and their allocations/movement history)."""
+    data = request.get_json(force=True) or {}
+    confirm = str(data.get("confirm") or "").strip().upper()
+    scope = str(data.get("scope") or "uploaded").strip().lower()
+    if confirm != "RESET":
+        return jsonify({"ok": False, "error": "Type RESET in the confirmation box to proceed"}), 400
+    if scope not in ("uploaded", "all"):
+        return jsonify({"ok": False, "error": "Invalid reset scope"}), 400
+    conn = get_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        deleted = {
+            "movements": conn.execute("SELECT COUNT(*) c FROM movement_history").fetchone()["c"],
+            "allocations": conn.execute("SELECT COUNT(*) c FROM allocations").fetchone()["c"],
+            "devices": conn.execute("SELECT COUNT(*) c FROM devices").fetchone()["c"],
+            "events": conn.execute("SELECT COUNT(*) c FROM events").fetchone()["c"],
+        }
+        conn.execute("DELETE FROM movement_history")
+        conn.execute("DELETE FROM allocations")
+        conn.execute("DELETE FROM devices")
+        conn.execute("DELETE FROM events")
+        if scope == "all":
+            conn.execute("DELETE FROM branches")
+            conn.executemany(
+                "INSERT INTO branches (branch_name, location) VALUES (?, ?)",
+                [("Main Office", "Head Office"), ("Area A", "Warehouse A")],
+            )
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        conn.close()
+        return jsonify({"ok": False, "error": f"Reset failed: {e}"}), 500
+    conn.close()
+    return jsonify({"ok": True, "scope": scope, "deleted": deleted})
 
 
 # -------------------- INIT & RUN --------------------
