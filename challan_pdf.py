@@ -132,7 +132,7 @@ def generate_challan_pdf(challan, logo_path=DEFAULT_LOGO):
         except Exception:
             details = []
 
-    col_w = [26, 78, 126, 76, 126, 83]  # sum = 515
+    col_w = [26, 74, 116, 96, 120, 83]  # sum = 515
     headers = ["#", "Device ID", "Device Name", "Category", "QR Code", "Status"]
     row_h = 22
     rows_per_page = 20
@@ -154,22 +154,25 @@ def generate_challan_pdf(challan, logo_path=DEFAULT_LOGO):
         if page_idx == 0:
             if logo_img:
                 lw, lh, _ = logo_img
-                scale = min(145.0 / lw, 74.0 / lh)
-                c.image(MARGIN, y - lh * scale, lw * scale, lh * scale)
-                c.text(MARGIN + 160, y - 28, "EQUIPMENT DELIVERY CHALLAN", 13, True, (0.06, 0.19, 0.39))
-                c.text(MARGIN + 160, y - 46, "QR Equipment Inventory & Event Tracking", 8.5, color=(0.35, 0.40, 0.48))
+                scale = min(100.0 / lw, 46.0 / lh)
+                img_w, img_h = lw * scale, lh * scale
+                c.image(PAGE_W - MARGIN - img_w, y - img_h, img_w, img_h)
+                c.text(MARGIN, y - 26, "NOVARACE", 16, True, (0.06, 0.19, 0.39))
+                c.text(MARGIN, y - 44, "EQUIPMENT DELIVERY CHALLAN", 11, True, (0.35, 0.40, 0.48))
             else:
                 c.text(MARGIN, y, "NOVARACE", 20, True, (0.06, 0.19, 0.39))
                 c.text(MARGIN, y - 18, "EQUIPMENT DELIVERY CHALLAN", 11, True, (0.35, 0.40, 0.48))
-            c.text(PAGE_W - MARGIN - 165, y - 68, f"Challan No: {_fit(challan.get('challan_no', ''), 24)}", 10, True)
-            c.text(PAGE_W - MARGIN - 165, y - 82, f"Date: {_fit(challan.get('created_at', ''), 24)}", 9)
+            c.text(PAGE_W - MARGIN - 150, y - 68, f"Challan No: {_fit(challan.get('challan_no', ''), 24)}", 10, True)
+            c.text(PAGE_W - MARGIN - 150, y - 82, f"Date: {_fit(challan.get('created_at', ''), 24)}", 9)
             y -= 98
             c.line(MARGIN, y, PAGE_W - MARGIN, y, 1.2, (0.06, 0.19, 0.39))
             y -= 18
 
             tx_type = str(challan.get("transaction_type") or "").upper()
+            place = (challan.get("place_location") or challan.get("event_location")
+                     or challan.get("branch_name") or "-")
             meta = [
-                ("Event", challan.get("event_name"), "Event ID", challan.get("event_code")),
+                ("Event", challan.get("event_name"), "Place / Location", place),
                 ("Event Date", challan.get("event_date") or "-", "Event Owner", challan.get("event_owner") or "-"),
                 ("Volunteer", challan.get("volunteer_name"), "Mobile", challan.get("volunteer_mobile")),
                 ("Transaction", tx_type, "Branch", challan.get("branch_name") or "-"),
@@ -207,7 +210,7 @@ def generate_challan_pdf(challan, logo_path=DEFAULT_LOGO):
                 str(page_idx * rows_per_page + idx + 1),
                 _fit(d.get("device_id"), 12),
                 _fit(d.get("device_name"), 20),
-                _fit(d.get("category"), 12),
+                _fit(d.get("category"), 18),
                 _fit(d.get("qr_code"), 20),
                 _fit(d.get("status") or d.get("condition") or "-", 12),
             ]
@@ -233,8 +236,8 @@ def generate_challan_pdf(challan, logo_path=DEFAULT_LOGO):
             y -= 38
             sig_y = max(80, y)
             sig_w = 150
-            positions = [MARGIN, MARGIN + 185, MARGIN + 370]
-            labels = ["Volunteer Signature", "Event Owner Signature", "Authorized Signatory"]
+            positions = [MARGIN + 370]
+            labels = ["Authorized Signatory"]
             for sx, label in zip(positions, labels):
                 c.line(sx, sig_y, sx + sig_w, sig_y, 0.8, (0.35, 0.40, 0.48))
                 c.text(sx, sig_y - 14, label, 9, True, (0.35, 0.40, 0.48))

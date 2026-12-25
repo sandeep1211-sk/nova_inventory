@@ -148,6 +148,7 @@ def init_db():
             event_id INTEGER,
             event_code TEXT DEFAULT '',
             event_name TEXT DEFAULT '',
+            event_location TEXT DEFAULT '',
             event_owner TEXT DEFAULT '',
             volunteer_id INTEGER,
             volunteer_name TEXT NOT NULL,
@@ -182,14 +183,28 @@ def init_db():
     if "approved_by" not in vcols:
         cur.execute("ALTER TABLE volunteers ADD COLUMN approved_by TEXT DEFAULT ''")
 
-    # Seed default branch if none
+    # Migration: store the event's area/location on each challan
+    chcols = {r["name"] for r in cur.execute("PRAGMA table_info(challans)").fetchall()}
+    if "event_location" not in chcols:
+        cur.execute("ALTER TABLE challans ADD COLUMN event_location TEXT NOT NULL DEFAULT ''")
+        cur.execute("""UPDATE challans SET event_location =
+                       COALESCE((SELECT e.location FROM events e WHERE e.id=challans.event_id), '')""")
+
+    # Rename legacy default branches to NovaRace office areas
+    for old_name, new_name in [("Main Office", "Bangalore Office"), ("Area A", "Sivagiri Office")]:
+        old = cur.execute("SELECT id FROM branches WHERE branch_name=?", (old_name,)).fetchone()
+        target = cur.execute("SELECT id FROM branches WHERE branch_name=?", (new_name,)).fetchone()
+        if old and not target:
+            cur.execute("UPDATE branches SET branch_name=?, location=? WHERE id=?", (new_name, new_name, old["id"]))
+
+    # Seed default office branches if none
     cur.execute("SELECT COUNT(*) AS c FROM branches")
     if cur.fetchone()["c"] == 0:
         cur.executemany(
             "INSERT INTO branches (branch_name, location) VALUES (?, ?)",
             [
-                ("Main Office", "Head Office"),
-                ("Area A", "Warehouse A"),
+                ("Bangalore Office", "Bangalore Office"),
+                ("Sivagiri Office", "Sivagiri Office"),
             ],
         )
 

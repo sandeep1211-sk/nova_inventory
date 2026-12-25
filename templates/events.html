@@ -25,7 +25,7 @@
           <input type="file" class="form-control" id="importFile" accept=".xlsx,.xls">
           <button class="btn btn-nr-dark" id="importBtn" onclick="importEvents()"><i class="bi bi-upload me-1"></i>Import</button>
         </div>
-        <div class="form-text">Required: <b>Event ID</b>, <b>Event Name</b> · Optional: Event Date, Location, Status, <b>Owner</b> (the person responsible for that event). Re-uploading an existing Event ID updates its Owner.</div>
+        <div class="form-text">Required: <b>Event ID</b>, <b>Event Name</b>, <b>Owner</b> (person responsible for that event). Optional: Event Date, Area/Location (Bangalore Office / Sivagiri Office), Status. Re-uploading an existing Event ID updates its Owner.</div>
       </div>
       <div class="col-md-5 col-lg-6">
         <div class="import-result" id="importResult"></div>
@@ -104,12 +104,15 @@
             <input type="date" class="form-control" id="eventDate">
           </div>
           <div class="col-md-6">
-            <label class="form-label">Location</label>
-            <input type="text" class="form-control" id="eventLocation" placeholder="e.g. Bengaluru">
+            <label class="form-label">Area / Location <span class="text-danger">*</span></label>
+            <select class="form-select" id="eventLocation">
+              <option value="Bangalore Office">Bangalore Office</option>
+              <option value="Sivagiri Office">Sivagiri Office</option>
+            </select>
           </div>
           <div class="col-md-6">
-            <label class="form-label">Owner / Person In-Charge <span class="badge bg-success">Auto-fills Scanner</span></label>
-            <input type="text" class="form-control" id="eventOwner" list="peopleOptions" placeholder="e.g. Ravi Kumar">
+            <label class="form-label">Owner / Person In-Charge <span class="text-danger">*</span> <span class="badge bg-success">Auto-fills Scanner</span></label>
+            <input type="text" class="form-control" id="eventOwner" list="peopleOptions" placeholder="e.g. Ravi Kumar" required>
             <datalist id="peopleOptions"></datalist>
             <div class="form-text">One owner per event. Pre-filled as "Scanned By" when scanning this event's QR codes.</div>
           </div>
@@ -187,7 +190,14 @@ function openEventModal(event) {
   document.getElementById('eventId').value = event ? event.event_id : '';
   document.getElementById('eventName').value = event ? event.event_name : '';
   document.getElementById('eventDate').value = event ? (event.event_date || '') : '';
-  document.getElementById('eventLocation').value = event ? (event.location || '') : '';
+  const locEl = document.getElementById('eventLocation');
+  const locVal = event ? (event.location || '') : 'Bangalore Office';
+  if (locVal && !Array.from(locEl.options).some(o => o.value === locVal)) {
+    const opt = document.createElement('option');
+    opt.value = locVal; opt.textContent = locVal + ' (previous)';
+    locEl.appendChild(opt);
+  }
+  locEl.value = locVal || 'Bangalore Office';
   document.getElementById('eventOwner').value = event ? (event.owner_name || '') : '';
   document.getElementById('eventStatus').value = event ? (event.status || 'Upcoming') : 'Upcoming';
   bootstrap.Modal.getOrCreateInstance(document.getElementById('eventModal')).show();
@@ -208,6 +218,11 @@ async function saveEvent() {
     owner_name: document.getElementById('eventOwner').value.trim(),
     status: document.getElementById('eventStatus').value
   };
+  if (!payload.owner_name) {
+    showToast('Owner / Person In-Charge is required', 'error');
+    document.getElementById('eventOwner').focus();
+    return;
+  }
   const btn = document.getElementById('saveEventBtn');
   try {
     setLoading(btn, true, 'Saving...');

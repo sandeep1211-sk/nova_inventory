@@ -110,7 +110,7 @@ No manual DB setup is required.
   - `allocations`
   - `movement_history`
   - `users` (schema included for future extension)
-- It also seeds default branches (`Main Office`, `Area A`) if the branches table is empty.
+- It also seeds default office branches (`Bangalore Office`, `Sivagiri Office`) if the branches table is empty.
 
 To reset the database (fresh start): stop the app and delete `instance/inventory.db`, then run `python app.py` again.
 
@@ -123,7 +123,7 @@ Required columns (exact names):
 
 | Device ID | Device Name | Category | QR Code Number | Branch | Status |
 |---|---|---|---|---|---|
-| DEV001 | Ubidium | Timing Device | QR001 | Area A | Available |
+| DEV001 | Ubidium | Timing Device | QR001 | Bangalore Office | Available |
 
 Rules:
 - `Device ID` must be unique
@@ -132,12 +132,12 @@ Rules:
 - Unknown branch names are auto-created
 
 ### B. Event Master Import (with Event Owner)
-Required columns: `Event ID`, `Event Name`. Optional: `Event Date`, `Location`, `Status`, **`Owner`** (the person who owns / is in charge of that event).
+Required columns: `Event ID`, `Event Name`, **`Owner`** (the person who owns / is in charge of that event). Optional: `Event Date`, `Location` (`Bangalore Office` / `Sivagiri Office`), `Status`.
 
 | Event ID | Event Name | Event Date | Location | Status | Owner |
 |---|---|---|---|---|---|
-| EVT001 | E-City Run 2027 | 15-01-2027 | Bengaluru | Upcoming | Ravi Kumar |
-| EVT002 | Marathon Event | 20-02-2027 | Chennai | Upcoming | Priya Sharma |
+| EVT001 | E-City Run 2027 | 15-01-2027 | Bangalore Office | Upcoming | Ravi Kumar |
+| EVT002 | Marathon Event | 20-02-2027 | Sivagiri Office | Upcoming | Priya Sharma |
 
 Rules:
 - Re-uploading an **existing `Event ID` updates it** (including `Owner`), so you can upload your owner list anytime without duplicating events.

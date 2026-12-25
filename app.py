@@ -105,7 +105,7 @@ def extract_owner(row):
 
 
 def get_or_create_branch(conn, branch_name):
-    name = str(branch_name or "").strip() or "Main Office"
+    name = str(branch_name or "").strip() or "Bangalore Office"
     cur = conn.execute("SELECT id FROM branches WHERE lower(branch_name)=lower(?)", (name,))
     row = cur.fetchone()
     if row:
@@ -586,11 +586,11 @@ def api_events_create():
     event_id = (data.get("event_id") or "").strip()
     event_name = (data.get("event_name") or "").strip()
     event_date = parse_date(data.get("event_date"))
-    location = (data.get("location") or "").strip()
+    location = (data.get("location") or "").strip() or "Bangalore Office"
     status = (data.get("status") or "Upcoming").strip() or "Upcoming"
     owner_name = (data.get("owner_name") or data.get("owner") or "").strip()
-    if not event_id or not event_name:
-        return jsonify({"ok": False, "error": "Event ID and Event Name are required"}), 400
+    if not event_id or not event_name or not owner_name:
+        return jsonify({"ok": False, "error": "Event ID, Event Name and Owner / Person In-Charge are required"}), 400
     conn = get_db()
     try:
         conn.execute("""INSERT INTO events (event_id, event_name, event_date, location, status, owner_name, created_at)
@@ -609,11 +609,11 @@ def api_events_update(ev_db_id):
     event_id = (data.get("event_id") or "").strip()
     event_name = (data.get("event_name") or "").strip()
     event_date = parse_date(data.get("event_date"))
-    location = (data.get("location") or "").strip()
+    location = (data.get("location") or "").strip() or "Bangalore Office"
     status = (data.get("status") or "Upcoming").strip() or "Upcoming"
     owner_name = (data.get("owner_name") or data.get("owner") or "").strip()
-    if not event_id or not event_name:
-        return jsonify({"ok": False, "error": "Event ID and Event Name are required"}), 400
+    if not event_id or not event_name or not owner_name:
+        return jsonify({"ok": False, "error": "Event ID, Event Name and Owner / Person In-Charge are required"}), 400
     conn = get_db()
     try:
         conn.execute("UPDATE events SET event_id=?, event_name=?, event_date=?, location=?, status=?, owner_name=? WHERE id=?",
@@ -1005,8 +1005,10 @@ def import_events():
     lower_headers = {str(h).strip().lower() for h in headers}
     required = ["Event ID", "Event Name"]
     missing = [c for c in required if c.lower() not in lower_headers]
+    if not any(c.lower() in lower_headers for c in OWNER_COLUMNS):
+        missing.append("Owner")
     if missing:
-        return jsonify({"ok": False, "error": f"Missing columns: {', '.join(missing)}. Expected at least: {', '.join(required)}. Optional: Event Date, Location, Status, Owner"}), 400
+        return jsonify({"ok": False, "error": f"Missing columns: {', '.join(missing)}. Expected: {', '.join(required)} and Owner (e.g. 'Owner', 'Event Owner', 'Scanned By'). Optional: Event Date, Location, Status"}), 400
 
     def cell(row, *names):
         lookup = {str(k).strip().lower(): v for k, v in row.items()}
@@ -1034,6 +1036,10 @@ def import_events():
         existing = conn.execute("SELECT * FROM events WHERE lower(event_id)=lower(?)", (event_id,)).fetchone()
         try:
             if existing:
+                if not owner_name and not (existing["owner_name"] or "").strip():
+                    failed += 1
+                    errors.append(f"Row {idx}: Owner is required")
+                    continue
                 # Update owner and any other columns supplied in this sheet (blank optional cells keep existing values)
                 conn.execute("""UPDATE events SET
                                 event_name=?, event_date=CASE WHEN ?!='' THEN ? ELSE event_date END,
@@ -1046,9 +1052,9 @@ def import_events():
                               owner_name, owner_name, existing["id"]))
                 updated += 1
             else:
-                if not event_name:
+                if not event_name or not owner_name:
                     failed += 1
-                    errors.append(f"Row {idx}: Event Name is required for new events")
+                    errors.append(f"Row {idx}: Event Name and Owner are required for new events")
                     continue
                 conn.execute("""INSERT INTO events (event_id, event_name, event_date, location, status, owner_name, created_at)
                                 VALUES (?, ?, ?, ?, ?, ?, ?)""",
@@ -1250,8 +1256,8 @@ def template_devices():
 def template_events():
     headers = ["Event ID", "Event Name", "Event Date", "Location", "Status", "Owner"]
     rows = [
-        {"Event ID": "EVT001", "Event Name": "E-City Run 2027", "Event Date": "15-01-2027", "Location": "Bengaluru", "Status": "Upcoming", "Owner": "Ravi Kumar"},
-        {"Event ID": "EVT002", "Event Name": "Marathon Event", "Event Date": "20-02-2027", "Location": "Chennai", "Status": "Upcoming", "Owner": "Priya Sharma"},
+        {"Event ID": "EVT001", "Event Name": "E-City Run 2027", "Event Date": "15-01-2027", "Location": "Bangalore Office", "Status": "Upcoming", "Owner": "Ravi Kumar"},
+        {"Event ID": "EVT002", "Event Name": "Marathon Event", "Event Date": "20-02-2027", "Location": "Sivagiri Office", "Status": "Upcoming", "Owner": "Priya Sharma"},
     ]
     return export_excel(headers, rows, "event_import_template.xlsx")
 
@@ -1346,7 +1352,7 @@ def api_reset():
             conn.execute("DELETE FROM branches")
             conn.executemany(
                 "INSERT INTO branches (branch_name, location) VALUES (?, ?)",
-                [("Main Office", "Head Office"), ("Area A", "Warehouse A")],
+                [("Bangalore Office", "Bangalore Office"), ("Sivagiri Office", "Sivagiri Office")],
             )
         conn.commit()
     except Exception as e:

@@ -197,7 +197,11 @@ def device_with_branch(conn, qr_code):
 
 
 def challan_row(conn, challan_id):
-    row = row_to_dict(conn.execute("SELECT * FROM challans WHERE id=?", (challan_id,)).fetchone())
+    row = row_to_dict(conn.execute("""SELECT c.*,
+                                      COALESCE(NULLIF(c.event_location, ''), e.location, '') AS place_location
+                                      FROM challans c
+                                      LEFT JOIN events e ON e.id=c.event_id
+                                      WHERE c.id=?""", (challan_id,)).fetchone())
     if row:
         try:
             row["details"] = json.loads(row.get("details") or "[]")
@@ -216,6 +220,8 @@ def challan_public(row):
         except Exception:
             data["details"] = []
     data["device_count"] = len(data.get("details") or [])
+    if not data.get("place_location"):
+        data["place_location"] = data.get("event_location") or data.get("branch_name") or ""
     return data
 
 
@@ -713,12 +719,14 @@ def api_volunteer_create_challan():
             seq += 1
 
         ts = now_ts()
+        event_location = (event.get("location") or "").strip() or branch_name
         cur = conn.execute(
-            """INSERT INTO challans (challan_no, transaction_type, event_id, event_code, event_name, event_owner,
+            """INSERT INTO challans (challan_no, transaction_type, event_id, event_code, event_name, event_location, event_owner,
                                      volunteer_id, volunteer_name, volunteer_mobile, branch_name, device_count, details, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (challan_no, tx_type, event["id"], event["event_id"], event["event_name"], event.get("owner_name") or "",
-             vol["id"], vol["name"], vol["mobile"], branch_name, len(details), json.dumps(details), ts),
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (challan_no, tx_type, event["id"], event["event_id"], event["event_name"], event_location,
+             event.get("owner_name") or "", vol["id"], vol["name"], vol["mobile"], branch_name,
+             len(details), json.dumps(details), ts),
         )
         conn.commit()
         challan_id = cur.lastrowid
@@ -726,6 +734,7 @@ def api_volunteer_create_challan():
         return jsonify({"ok": True,
                         "challan": {"id": challan_id, "challan_no": challan_no, "transaction_type": tx_type,
                                     "event_code": event["event_id"], "event_name": event["event_name"],
+                                    "event_location": event_location, "place_location": event_location,
                                     "event_owner": event.get("owner_name") or "", "volunteer_name": vol["name"],
                                     "volunteer_mobile": vol["mobile"], "branch_name": branch_name,
                                     "device_count": len(details), "details": details, "created_at": ts},
