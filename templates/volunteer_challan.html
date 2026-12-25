@@ -9,11 +9,12 @@
   <style>
     body { background:#eef1f5; font-family:Arial,sans-serif; }
     .sheet { max-width:900px; background:#fff; margin:18px auto; padding:36px 40px; box-shadow:0 8px 30px rgba(0,0,0,.10); }
-    .top-accent { height:6px; background:#0f2c52; margin:-36px -40px 28px; }
+    :root { --nr-navy:#1e1e5a; --nr-magenta:#e2007a; }
+    .top-accent { height:6px; background:linear-gradient(90deg,#f2b61f 0%, #e2007a 35%, #b9d432 65%, #17a9e5 100%); margin:-36px -40px 28px; }
     .brand-logo { width:170px; max-width:100%; }
     .meta-label { font-size:11px; color:#667085; text-transform:uppercase; letter-spacing:.4px; }
     .meta-val { font-size:14px; font-weight:600; color:#111827; }
-    .table thead th { background:#0f2c52; color:#fff; font-size:12px; border:0; padding:9px 10px; }
+    .table thead th { background:linear-gradient(135deg,#1e1e5a,#2c2c7a); color:#fff; font-size:12px; border:0; padding:9px 10px; }
     .table tbody td { font-size:12.5px; padding:8px 10px; border-color:#e4e9f0; }
     .sig-line { border-top:1px solid #5a6675; margin-top:52px; padding-top:8px; font-size:12px; font-weight:700; color:#5a6675; }
     @media print {
@@ -46,15 +47,15 @@
     <div class="d-flex justify-content-between align-items-start flex-wrap gap-3">
       <div>
         <img class="brand-logo mb-2" src="{{ logo_data or url_for('static', filename='images/novarace_logo.png') }}" alt="NovaRace">
-        <div class="fw-bold" style="font-size:20px;color:#0f2c52;">EQUIPMENT DELIVERY CHALLAN</div>
+        <div class="fw-bold" style="font-size:20px;color:#1e1e5a;">EQUIPMENT DELIVERY CHALLAN</div>
       </div>
       <div class="text-end">
         <div class="fw-bold" style="font-size:16px;">{{ challan.challan_no }}</div>
         <div class="small text-muted">{{ challan.created_at }}</div>
-        <span class="badge mt-1" style="background:#0f2c52;">{{ challan.transaction_type }}</span>
+        <span class="badge mt-1" style="background:#e2007a;">{{ challan.transaction_type }}</span>
       </div>
     </div>
-    <hr style="border-top:2px solid #0f2c52;opacity:1;">
+    <hr style="border-top:2px solid #1e1e5a;opacity:1;">
 
     <div class="row g-3 mb-3">
       <div class="col-sm-6"><div class="meta-label">Event Name</div><div class="meta-val">{{ challan.event_name }}</div></div>

@@ -7,24 +7,38 @@
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
   <style>
-    body { min-height:100vh; background:linear-gradient(145deg,#0d1b2a 0%,#1b365d 55%,#0f243e 100%); font-family:Arial,sans-serif; }
-    .login-card { max-width:430px; border-radius:16px; box-shadow:0 18px 50px rgba(0,0,0,.35); border:0; }
-    .brand { width:170px; max-width:80%; display:block; margin:0 auto 12px; }
-    .btn-nr { background:#c8102e; border-color:#c8102e; color:#fff; font-weight:700; }
-    .btn-nr:hover { background:#a80d26; border-color:#a80d26; color:#fff; }
-    .otp-demo { background:#fff8e1; border:1px dashed #e0a800; border-radius:10px; padding:10px 12px; font-size:14px; }
-    .otp-demo b { font-size:22px; letter-spacing:4px; color:#8a5a00; cursor:pointer; }
-    .form-control, .form-label { font-size:15px; }
+    :root { --nr-navy:#1e1e5a; --nr-magenta:#e2007a; --nr-cyan:#17a9e5; --nr-yellow:#f2b61f; --nr-lime:#b9d432; }
+    body {
+      min-height:100vh; font-family:'Segoe UI',-apple-system,BlinkMacSystemFont,Roboto,Arial,sans-serif; color:#182033;
+      background: radial-gradient(700px 500px at 12% 15%, rgba(226,0,122,0.30), transparent 65%),
+                  radial-gradient(700px 500px at 88% 85%, rgba(23,169,229,0.28), transparent 65%),
+                  linear-gradient(145deg,#141442 0%, #1e1e5a 55%, #12123a 100%);
+      position:relative;
+    }
+    .login-card { max-width:440px; border-radius:20px; box-shadow:0 24px 60px rgba(10,10,40,.42); border:0; overflow:hidden; position:relative; }
+    .login-card::before { content:""; display:block; height:5px; background:linear-gradient(90deg,var(--nr-yellow) 0%, var(--nr-magenta) 35%, var(--nr-lime) 65%, var(--nr-cyan) 100%); }
+    .brand { width:180px; max-width:80%; display:block; margin:0 auto 14px; background:#fff; border-radius:10px; padding:8px 10px; box-shadow:0 6px 18px rgba(30,30,90,.10); }
+    .login-title { color:var(--nr-navy); font-weight:800; letter-spacing:-.2px; }
+    .btn-nr { background:linear-gradient(135deg,#e2007a 0%, #c4006a 100%); border:1px solid #c4006a; color:#fff; font-weight:700; border-radius:10px; box-shadow:0 4px 12px rgba(226,0,122,.22); transition:all .2s ease; }
+    .btn-nr:hover { background:linear-gradient(135deg,#ca006d,#ad005e); border-color:#ad005e; color:#fff; transform:translateY(-1px); }
+    .otp-demo { background:#fff8e4; border:1px dashed #e6b32b; border-radius:12px; padding:10px 12px; font-size:14px; color:#7a5a00; }
+    .otp-demo b { font-size:22px; letter-spacing:4px; color:#9a6400; cursor:pointer; }
+    .form-control { border-radius:10px; border:1px solid #d5dce8; min-height:46px; font-size:15px; }
+    .form-control:focus { border-color:#7fcceb; box-shadow:0 0 0 .22rem rgba(23,169,229,.14); }
+    .form-label { font-size:14px; font-weight:600; color:#3d4760; }
+    .input-group-text { border-radius:10px 0 0 10px; border:1px solid #d5dce8; background:#f2f5fa; color:#4f5b74; font-weight:700; }
     .step-dot { width:26px; height:26px; border-radius:50%; background:#e9eef5; color:#6b7685; display:inline-flex; align-items:center; justify-content:center; font-size:12px; font-weight:700; margin-right:6px; }
-    .step-dot.active { background:#c8102e; color:#fff; }
+    .step-dot.active { background:linear-gradient(135deg,#e2007a,#c4006a); color:#fff; }
+    .login-footer { color:#b9c2de; font-size:12px; margin-top:18px; }
   </style>
 </head>
 <body class="d-flex align-items-center justify-content-center p-3">
   <div class="card login-card w-100">
     <div class="card-body p-4 p-sm-5">
       <img class="brand" src="{{ logo_data or url_for('static', filename='images/novarace_logo.png') }}" alt="NovaRace">
+      <div style="height:4px; width:64px; border-radius:99px; margin:0 auto 14px; background:linear-gradient(90deg,var(--nr-magenta),var(--nr-cyan));"></div>
       <div class="text-center mb-4">
-        <div class="fw-bold fs-5">Volunteer Portal</div>
+        <div class="fw-bold fs-5 login-title">Volunteer Portal</div>
         <div class="text-muted small">Login with your name &amp; mobile number</div>
       </div>
 
@@ -60,7 +74,7 @@
       </div>
 
       <div id="step3" class="text-center" style="display:none;">
-        <div class="mb-3" style="font-size:40px;color:#c8102e;"><i class="bi bi-hourglass-split"></i></div>
+        <div class="mb-3" style="font-size:40px;color:#e2007a;"><i class="bi bi-hourglass-split"></i></div>
         <div class="fw-bold fs-6 mb-1">Waiting for Admin Approval</div>
         <p class="text-muted small mb-3">Your registration is submitted. The admin must approve <b id="waitName">-</b> (<b id="waitMobile">-</b>) before you can enter.</p>
         <button class="btn btn-nr w-100 py-2 mb-2" id="checkApprovalBtn" onclick="checkApproval()"><i class="bi bi-arrow-clockwise me-1"></i>Check Approval Status</button>

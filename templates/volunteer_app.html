@@ -9,26 +9,42 @@
   <link href="{{ url_for('static', filename='css/style.css') }}" rel="stylesheet">
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <style>
-    .v-header { background:#0f2c52; color:#fff; border-radius:0 0 14px 14px; }
-    .v-logo { height:38px; width:auto; background:#fff; border-radius:6px; padding:3px 6px; }
-    .v-tab { flex:1 1 140px; border:1px solid #dce3ec; background:#fff; border-radius:10px; padding:10px 8px; font-weight:700; font-size:14px; color:#425066; }
-    .v-tab.active { background:#c8102e; border-color:#c8102e; color:#fff; }
+    :root { --nr-navy:#1e1e5a; --nr-magenta:#e2007a; --nr-cyan:#17a9e5; --nr-yellow:#f2b61f; --nr-lime:#b9d432; }
+    body { background: radial-gradient(1000px 420px at 10% -10%, rgba(226,0,122,0.05), transparent 60%), radial-gradient(800px 360px at 90% 0%, rgba(23,169,229,0.06), transparent 60%), #f4f7fb; font-family:'Segoe UI',-apple-system,BlinkMacSystemFont,Roboto,Arial,sans-serif; color:#182033; }
+    .v-header { background:linear-gradient(135deg,#1a1a50 0%, #26266a 100%); color:#fff; border-radius:0 0 18px 18px; position:relative; overflow:hidden; box-shadow:0 8px 24px rgba(30,30,90,0.18); }
+    .v-header::after { content:""; position:absolute; left:0; right:0; bottom:0; height:4px; background:linear-gradient(90deg,var(--nr-yellow) 0%, var(--nr-magenta) 35%, var(--nr-lime) 65%, var(--nr-cyan) 100%); }
+    .v-logo { height:44px; width:auto; background:#fff; border-radius:8px; padding:4px 8px; box-shadow:0 4px 12px rgba(0,0,0,0.12); }
+    .v-portal-badge { display:inline-flex; align-items:center; gap:6px; font-size:11px; font-weight:700; letter-spacing:.4px; text-transform:uppercase; color:#dce3f8; margin-top:2px; }
+    .v-portal-badge::before { content:""; width:7px; height:7px; border-radius:50%; background:#b9d432; box-shadow:0 0 0 3px rgba(185,212,50,0.18); }
+    .v-tab { flex:1 1 150px; border:1px solid #d9e1ee; background:#fff; border-radius:12px; padding:12px 10px; font-weight:700; font-size:14px; color:#4a5670; box-shadow:0 2px 8px rgba(30,30,90,0.04); transition:all .2s ease; }
+    .v-tab:hover { border-color:#f0b6d4; color:var(--nr-navy); transform:translateY(-1px); }
+    .v-tab.active { background:linear-gradient(135deg,#e2007a 0%, #c4006a 100%); border-color:#c4006a; color:#fff; box-shadow:0 6px 16px rgba(226,0,122,0.22); }
     .v-panel { display:none; }
-    .v-panel.active { display:block; }
-    .card { border:1px solid #e3e8ef; border-radius:12px; }
-    .scanner-box { min-height:200px; background:#f4f7fb; border:1px dashed #b9c6d8; border-radius:10px; overflow:hidden; position:relative; }
-    .scan-status { display:none; border-radius:8px; padding:9px 12px; font-size:14px; margin-top:10px; }
+    .v-panel.active { display:block; animation:fadeUp .24s ease; }
+    @keyframes fadeUp { from{opacity:0; transform:translateY(4px);} to{opacity:1; transform:translateY(0);} }
+    .card { border:1px solid #e3e8f2; border-radius:16px; box-shadow:0 2px 10px rgba(30,30,90,0.05); overflow:hidden; }
+    .card-body { padding:20px; }
+    .form-label { font-weight:600; font-size:13px; color:#3d4760; }
+    .form-control,.form-select { border-radius:10px; border:1px solid #d5dce8; min-height:44px; font-size:14px; }
+    .form-control:focus,.form-select:focus { border-color:#7fcceb; box-shadow:0 0 0 .2rem rgba(23,169,229,.14); }
+    .btn-nr { background:linear-gradient(135deg,#e2007a,#c4006a); color:#fff; border:1px solid #c4006a; font-weight:700; border-radius:10px; }
+    .btn-nr:hover { background:linear-gradient(135deg,#ca006d,#ad005e); color:#fff; }
+    .scanner-box { min-height:210px; background:linear-gradient(180deg,#1a1a52 0%, #141442 100%); border:2px solid #2f2f72; border-radius:14px; overflow:hidden; position:relative; }
+    .scan-status { display:none; border-radius:10px; padding:10px 12px; font-size:14px; margin-top:10px; font-weight:600; }
     .scan-status.show { display:block; }
-    .scan-status.success { background:#e8f7ee; color:#166534; }
-    .scan-status.error { background:#fdeaea; color:#b02a37; }
-    .scan-status.info { background:#eaf1fb; color:#1e40af; }
-    .batch-row-rem { border:0; background:none; color:#c8102e; font-size:17px; }
-    .stat-chip { background:#eef3fa; border-radius:8px; padding:6px 10px; font-size:13px; }
-    .stat-chip b { color:#0f2c52; }
-    @media (max-width:600px) { .v-header { border-radius:0; } .card-body { padding:14px; } }
+    .scan-status.success { background:#eaf7f1; color:#176b47; border:1px solid #cde8d9; }
+    .scan-status.error { background:#fdebec; color:#b82d38; border:1px solid #f5cfd2; }
+    .scan-status.info { background:#f2f7fb; color:#3e5672; border:1px solid #dbe7f3; }
+    .batch-row-rem { border:0; background:none; color:#e2007a; font-size:17px; }
+    .stat-chip { background:#f0f4fa; border:1px solid #e3e8f2; border-radius:10px; padding:7px 11px; font-size:13px; color:#55607a; }
+    .stat-chip b { color:var(--nr-navy); }
+    .table thead th { background:#f3f6fb; color:#4f5b74; font-size:11.5px; text-transform:uppercase; letter-spacing:.4px; border-bottom:1px solid #dfe6f2; white-space:nowrap; }
+    .table tbody td { vertical-align:middle; white-space:nowrap; font-size:13px; }
+    .fw-700 { font-weight:700; }
+    @media (max-width:600px) { .v-header { border-radius:0; } .card-body { padding:14px; } .v-tab { font-size:13px; } }
   </style>
 </head>
-<body style="background:#f5f7fa;">
+<body>
   <div class="toast-container position-fixed top-0 end-0 p-3" id="toastContainer" style="z-index:2000;"></div>
 
   <header class="v-header py-3 px-3 px-md-4">
@@ -36,8 +52,8 @@
       <div class="d-flex align-items-center gap-2">
         <img class="v-logo" src="{{ logo_data or url_for('static', filename='images/novarace_logo.png') }}" alt="NovaRace">
         <div>
-          <div class="fw-bold">Volunteer Portal</div>
-          <div class="small" style="color:#c7d6ea;">Equipment QR Operations</div>
+          <div class="fw-bold" style="font-size:18px; letter-spacing:-.2px;">Volunteer Portal</div>
+          <div class="v-portal-badge">Equipment QR Operations</div>
         </div>
       </div>
       <div class="d-flex align-items-center gap-3">
@@ -50,7 +66,7 @@
     </div>
   </header>
 
-  <main class="container-fluid px-3 px-md-4 py-3" style="max-width:1200px;">
+  <main class="container-fluid px-3 px-md-4 py-4" style="max-width:1220px;">
     <div class="d-flex gap-2 flex-wrap mb-3">
       <button class="v-tab active" data-tab="inventory" onclick="showTab('inventory')"><i class="bi bi-box-seam me-1"></i>Inventory Details</button>
       <button class="v-tab" data-tab="out" onclick="showTab('out')"><i class="bi bi-qr-code-scan me-1"></i>Device Out Scan</button>

@@ -106,7 +106,7 @@ function renderCharts(totals, categories, eventAlloc) {
         labels: ['Available', 'At Event', 'Reserved'],
         datasets: [{
           data,
-          backgroundColor: ['#1f9d63', '#f5c400', '#5b7cfa'],
+          backgroundColor: ['#1a9a63', '#f2b61f', '#e2007a'],
           borderWidth: 0,
           hoverOffset: 4
         }]
@@ -133,7 +133,7 @@ function renderCharts(totals, categories, eventAlloc) {
         datasets: [{
           label: 'Devices',
           data: values.length ? values : [0],
-          backgroundColor: '#f5c400',
+          backgroundColor: '#17a9e5',
           borderRadius: 6,
           maxBarThickness: 48
         }]
@@ -162,8 +162,8 @@ function renderCharts(totals, categories, eventAlloc) {
       data: {
         labels: labels.length ? labels : ['No data'],
         datasets: [
-          { label: 'Issued (Pending)', data: issued.length ? issued : [0], backgroundColor: '#f5c400', borderRadius: 5, maxBarThickness: 40 },
-          { label: 'Returned', data: returned.length ? returned : [0], backgroundColor: '#1f9d63', borderRadius: 5, maxBarThickness: 40 }
+          { label: 'Issued (Pending)', data: issued.length ? issued : [0], backgroundColor: '#e2007a', borderRadius: 5, maxBarThickness: 40 },
+          { label: 'Returned', data: returned.length ? returned : [0], backgroundColor: '#1a9a63', borderRadius: 5, maxBarThickness: 40 }
         ]
       },
       options: {

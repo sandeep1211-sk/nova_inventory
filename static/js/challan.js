@@ -34,7 +34,10 @@
       canvas.width = W; canvas.height = H;
       const ctx = canvas.getContext('2d');
       ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
-      ctx.fillStyle = '#0f2c52'; ctx.fillRect(0, 0, W, 10);
+      const stripe = ctx.createLinearGradient(0, 0, W, 0);
+      stripe.addColorStop(0, '#f2b61f'); stripe.addColorStop(0.35, '#e2007a');
+      stripe.addColorStop(0.65, '#b9d432'); stripe.addColorStop(1, '#17a9e5');
+      ctx.fillStyle = stripe; ctx.fillRect(0, 0, W, 10);
 
       const draw = () => {
         let y = 46;
@@ -46,7 +49,7 @@
             img.src = logoData;
           } catch (e) {}
         }
-        ctx.fillStyle = '#0f2c52';
+        ctx.fillStyle = '#1e1e5a';
         ctx.font = 'bold 34px Arial, sans-serif';
         ctx.textAlign = 'left';
         ctx.fillText('NOVARACE', pad, y);
@@ -61,7 +64,7 @@
         ctx.fillStyle = '#5a6675';
         ctx.fillText('Date: ' + (challan.created_at || ''), W - pad, y + 24);
         y += 58;
-        ctx.strokeStyle = '#0f2c52'; ctx.lineWidth = 2;
+        ctx.strokeStyle = '#1e1e5a'; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(W - pad, y); ctx.stroke();
         y += 28;
 
@@ -87,7 +90,7 @@
 
         // Table header
         const cols = [pad, pad + 50, pad + 190, pad + 400, pad + 530, pad + 690, W - pad];
-        ctx.fillStyle = '#0f2c52'; ctx.fillRect(pad, y, W - 2 * pad, 36);
+        ctx.fillStyle = '#1e1e5a'; ctx.fillRect(pad, y, W - 2 * pad, 36);
         ctx.fillStyle = '#ffffff'; ctx.font = 'bold 14px Arial, sans-serif';
         ['#', 'Device ID', 'Device Name', 'Category', 'QR Code', 'Status'].forEach((h, i) => ctx.fillText(h, cols[i] + 8, y + 24));
         y += 36;
