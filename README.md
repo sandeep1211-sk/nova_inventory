@@ -471,13 +471,56 @@ The main application is the **Admin Portal** (`/`). The **Volunteer Portal** is 
 
 Admin can view all volunteer Delivery Challans under **Delivery Challans** (`/challans`).
 
-### OTP SMS setup (optional but recommended)
-By default (no SMS provider configured), the OTP is **displayed on the login screen** so you can test immediately. To send real SMS, set these environment variables in Railway → **Variables** (or in Windows environment before starting locally):
+### OTP SMS setup (link a real SMS gateway)
+By default (no SMS provider configured), the OTP is **displayed on the login screen** so you can test immediately. The app already supports sending the OTP by SMS to the mobile number entered on the Volunteer Portal login screen (`/volunteer`). No code changes are needed — just add the environment variables for your chosen provider.
 
-| Provider | Variables |
-|---|---|
-| Twilio | `SMS_PROVIDER=twilio`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` |
-| MSG91 | `SMS_PROVIDER=msg91`, `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID` (optional) |
-| Custom gateway | `SMS_WEBHOOK_URL` (receives JSON `{mobile, name, otp, message}`) |
+**Where to set them:**
+- **Railway (deployed app):** Railway Dashboard → your `nova_inventory` service → **Variables** → add the key/value pairs → Railway automatically redeploys.
+- **Local Windows PC:** set them in a `.env`-style launcher or run before starting the server, e.g. in PowerShell:
+  ```powershell
+  $env:SMS_PROVIDER="msg91"
+  $env:MSG91_AUTH_KEY="your_auth_key"
+  $env:MSG91_TEMPLATE_ID="your_dlt_template_id"
+  python app.py
+  ```
+  (for permanent local setup, add them via **System Properties → Environment Variables** and restart the PC/server).
 
-If a configured provider fails, the OTP falls back to on-screen display so volunteers are never locked out. OTPs expire in 10 minutes, allow 5 attempts, and resend is limited to once per 30 seconds; volunteer sessions last 12 hours.
+#### Option A — MSG91 (recommended for Indian +91 numbers)
+1. Create an account at [msg91.com](https://msg91.com), complete KYC, and get your **Auth Key** from the dashboard.
+2. Create/approve a **DLT OTP template** (India TRAI DLT requires an approved template before SMS can be delivered). Use a message containing the OTP variable, e.g. `Your NovaRace volunteer login OTP is {{otp}}. Valid for 10 minutes. Do not share it.` Note its **Template ID**.
+3. In Railway → **Variables**, set:
+   | Key | Value |
+   |---|---|
+   | `SMS_PROVIDER` | `msg91` |
+   | `MSG91_AUTH_KEY` | your MSG91 Auth Key |
+   | `MSG91_TEMPLATE_ID` | your approved DLT Template ID |
+   | `SMS_COUNTRY_CODE` | `91` (default, optional) |
+4. Redeploy, then open `/volunteer`, enter a name + 10-digit mobile, and click **Get OTP**.
+
+#### Option B — Twilio
+1. Create a [Twilio](https://www.twilio.com) account and buy a phone number capable of sending SMS to India (India requires a DLT-registered sender/template for SMS; international/messaging services may be needed).
+2. Copy **Account SID**, **Auth Token**, and the **From** number (E.164 format, e.g. `+15005550006` or your bought number).
+3. In Railway → **Variables**, set:
+   | Key | Value |
+   |---|---|
+   | `SMS_PROVIDER` | `twilio` |
+   | `TWILIO_ACCOUNT_SID` | `ACxxxxxxxx...` |
+   | `TWILIO_AUTH_TOKEN` | your auth token |
+   | `TWILIO_FROM` | `+1...` (your Twilio sender number) |
+   | `SMS_COUNTRY_CODE` | `91` (default, optional) |
+
+#### Option C — Any other SMS provider (Fast2SMS, Textlocal, custom gateway, local GSM)
+Set `SMS_WEBHOOK_URL` to an HTTPS endpoint that accepts a JSON `POST`:
+```json
+{"mobile": "9876543210", "name": "Volunteer Name", "otp": "123456", "message": "Your NovaRace volunteer login OTP is 123456. Valid for 10 minutes. Do not share it."}
+```
+Optional `SMS_WEBHOOK_TOKEN` is sent as `Authorization: Bearer <token>` if your gateway needs a token. Your gateway/middleware then forwards the SMS using its own API. This also works with a small local script/bridge connected to a USB GSM modem.
+
+#### Verify it worked
+- After clicking **Get OTP**, the response and login screen show **"OTP sent to your mobile number"** (no on-screen OTP) when `sms_sent` is `true`.
+- If delivery fails, the app prints the provider error to the Railway logs and falls back to showing the OTP on screen so volunteers are never locked out. Check Railway → **Logs** for `[SMS ...]` lines (e.g. `HTTP 401`, invalid auth key, unapproved DLT template).
+- You can also inspect `POST /api/volunteer/otp/request` in the browser Network tab: it returns `sms_sent`, `provider`, and `sms_error` (when present).
+
+**Note on "registered mobile number":** volunteers register themselves by entering their name and mobile on the login screen; the OTP is sent to that exact number, which is then stored on their volunteer record. To restrict logins to a pre-approved list of mobiles, tell me and I can add an admin-managed volunteer registry that only sends OTPs to registered numbers.
+
+OTP expiry is 10 minutes, 5 attempts max, resend limited to once per 30 seconds; volunteer sessions last 12 hours.

@@ -69,10 +69,12 @@ def send_sms(mobile, otp, name):
         sid = os.environ.get("TWILIO_ACCOUNT_SID", "")
         token = os.environ.get("TWILIO_AUTH_TOKEN", "")
         sender = os.environ.get("TWILIO_FROM", "")
+        country = os.environ.get("SMS_COUNTRY_CODE", "91").lstrip("+")
         if not (sid and token and sender):
             return {"sent": False, "provider": "twilio", "error": "Twilio credentials missing"}
+        to_number = mobile if mobile.startswith(country) and len(mobile) > 10 else country + mobile
         auth = base64.b64encode(f"{sid}:{token}".encode()).decode()
-        body = urllib.parse.urlencode({"To": "+" + mobile, "From": sender, "Body": message}).encode()
+        body = urllib.parse.urlencode({"To": "+" + to_number, "From": sender, "Body": message}).encode()
         req = urllib.request.Request(
             f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json",
             data=body,
@@ -82,41 +84,62 @@ def send_sms(mobile, otp, name):
         try:
             with urllib.request.urlopen(req, timeout=12) as resp:
                 return {"sent": resp.status < 300, "provider": "twilio", "error": ""}
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace")[:300]
+            print(f"[SMS twilio] HTTP {e.code}: {detail}", flush=True)
+            return {"sent": False, "provider": "twilio", "error": f"HTTP {e.code}: {detail}"}
         except (urllib.error.URLError, OSError) as e:
+            print(f"[SMS twilio] Error: {e}", flush=True)
             return {"sent": False, "provider": "twilio", "error": str(e)}
 
     if provider == "msg91":
         key = os.environ.get("MSG91_AUTH_KEY", "")
         template = os.environ.get("MSG91_TEMPLATE_ID", "")
+        country = os.environ.get("SMS_COUNTRY_CODE", "91").lstrip("+")
         if not key:
             return {"sent": False, "provider": "msg91", "error": "MSG91_AUTH_KEY missing"}
-        payload = {"authkey": key, "mobile": "91" + mobile, "otp": otp, "message": message}
+        full_mobile = mobile if mobile.startswith(country) and len(mobile) > 10 else country + mobile
+        payload = {"authkey": key, "mobile": full_mobile, "otp": otp, "message": message}
         if template:
             payload["template_id"] = template
         req = urllib.request.Request(
             "https://control.msg91.com/api/v5/otp",
             data=json.dumps(payload).encode(),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "authkey": key},
             method="POST",
         )
         try:
             with urllib.request.urlopen(req, timeout=12) as resp:
                 return {"sent": resp.status < 300, "provider": "msg91", "error": ""}
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace")[:300]
+            print(f"[SMS msg91] HTTP {e.code}: {detail}", flush=True)
+            return {"sent": False, "provider": "msg91", "error": f"HTTP {e.code}: {detail}"}
         except (urllib.error.URLError, OSError) as e:
+            print(f"[SMS msg91] Error: {e}", flush=True)
             return {"sent": False, "provider": "msg91", "error": str(e)}
 
     if webhook:
         payload = {"mobile": mobile, "name": name, "otp": otp, "message": message}
+        headers = {"Content-Type": "application/json"}
+        hook_token = (os.environ.get("SMS_WEBHOOK_TOKEN") or "").strip()
+        if hook_token:
+            headers["Authorization"] = "Bearer " + hook_token
         req = urllib.request.Request(
             webhook,
             data=json.dumps(payload).encode(),
-            headers={"Content-Type": "application/json"},
+            headers=headers,
             method="POST",
         )
         try:
             with urllib.request.urlopen(req, timeout=12) as resp:
                 return {"sent": resp.status < 300, "provider": "webhook", "error": ""}
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace")[:300]
+            print(f"[SMS webhook] HTTP {e.code}: {detail}", flush=True)
+            return {"sent": False, "provider": "webhook", "error": f"HTTP {e.code}: {detail}"}
         except (urllib.error.URLError, OSError) as e:
+            print(f"[SMS webhook] Error: {e}", flush=True)
             return {"sent": False, "provider": "webhook", "error": str(e)}
 
     return {"sent": False, "provider": "screen", "error": ""}
